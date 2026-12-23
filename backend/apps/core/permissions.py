@@ -1,12 +1,11 @@
 """
 Clases de permiso DRF orientadas a multi-tenancy.
 """
-from rest_framework.permissions import BasePermission, SAFE_METHODS
+from rest_framework.permissions import BasePermission
+from apps.core.tenant_resolve import resolve_tenant_context
 
 
 class IsPlatformAdmin(BasePermission):
-    """Solo administradores globales del SaaS."""
-
     def has_permission(self, request, view):
         return bool(
             request.user
@@ -25,23 +24,23 @@ class IsAuthenticatedAndActive(BasePermission):
 
 
 class HasTenantContext(BasePermission):
-    """Exige que la petición tenga un tenant resuelto."""
-
     def has_permission(self, request, view):
+        resolve_tenant_context(request)
         return bool(getattr(request, "tenant", None))
 
 
 class HasCompanyContext(BasePermission):
-    """Exige tenant + company."""
-
     def has_permission(self, request, view):
-        return bool(getattr(request, "tenant", None) and getattr(request, "company", None))
+        resolve_tenant_context(request)
+        return bool(
+            getattr(request, "tenant", None) and getattr(request, "company", None)
+        )
 
 
 class IsTenantMember(BasePermission):
     """
-    El usuario debe tener membresía activa en el tenant del contexto
-    (o ser platform admin).
+    Usuario con membresía activa en el tenant del contexto (o platform admin).
+    Resuelve contexto desde cabeceras tras autenticación DRF.
     """
 
     def has_permission(self, request, view):
@@ -49,8 +48,12 @@ class IsTenantMember(BasePermission):
         if not user or not user.is_authenticated:
             return False
         if getattr(user, "is_platform_admin", False):
+            resolve_tenant_context(request)
             return True
+
+        resolve_tenant_context(request)
         tenant = getattr(request, "tenant", None)
         if not tenant:
-            return False
+            # Sin cabecera: si tiene al menos una membresía, permitir listados filtrados
+            return user.memberships.filter(is_active=True).exists()
         return user.memberships.filter(tenant=tenant, is_active=True).exists()

@@ -1,3 +1,4 @@
+from apps.core.tenant_resolve import resolve_tenant_context
 from rest_framework import viewsets, permissions
 from apps.tenants.models import Tenant
 from apps.tenants.serializers import TenantSerializer
@@ -14,6 +15,7 @@ class TenantViewSet(viewsets.ReadOnlyModelViewSet):
     lookup_field = "id"
 
     def get_queryset(self):
+        resolve_tenant_context(self.request)
         user = self.request.user
         qs = Tenant.objects.filter(is_active=True)
         if getattr(user, "is_platform_admin", False):

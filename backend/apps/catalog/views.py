@@ -10,6 +10,7 @@ from apps.catalog.serializers import (
     SalesChannelSerializer, PriceListSerializer, ProductPriceSerializer,
 )
 from apps.core.permissions import IsAuthenticatedAndActive, IsTenantMember
+from apps.core.tenant_resolve import resolve_tenant_context
 
 
 class CompanyScopedMixin:
@@ -18,6 +19,7 @@ class CompanyScopedMixin:
     permission_classes = [IsAuthenticatedAndActive, IsTenantMember]
 
     def get_company_queryset(self, qs):
+        resolve_tenant_context(self.request)
         user = self.request.user
         company = getattr(self.request, "company", None)
         if company:

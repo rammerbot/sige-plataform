@@ -1,4 +1,5 @@
 from rest_framework import viewsets
+from apps.core.tenant_resolve import resolve_tenant_context
 from apps.branches.models import Branch
 from apps.branches.serializers import BranchSerializer
 from apps.core.permissions import IsAuthenticatedAndActive, IsTenantMember
@@ -12,6 +13,7 @@ class BranchViewSet(viewsets.ReadOnlyModelViewSet):
     lookup_field = "id"
 
     def get_queryset(self):
+        resolve_tenant_context(self.request)
         user = self.request.user
         qs = Branch.objects.filter(is_active=True).select_related(
             "company", "tenant"

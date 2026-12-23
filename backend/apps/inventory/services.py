@@ -3,6 +3,7 @@ Servicios de dominio de inventario.
 Toda modificación de stock pasa por aquí (RB-002, RB-005, RB-006, RB-008, RB-012).
 Nunca usar float; siempre Decimal.
 """
+import uuid
 from decimal import Decimal
 from django.db import transaction
 from django.utils import timezone
@@ -316,7 +317,7 @@ class InventoryService:
             tenant=company.tenant,
             company=company,
             document_type=StockDocument.TYPE_INITIAL,
-            number=f"INI-{timezone.now().strftime('%Y%m%d%H%M%S')}-{product.sku[:10]}",
+            number=f"INI-{uuid.uuid4().hex[:16]}",  # max 20 chars, unique
             status=StockDocument.STATUS_DRAFT,
             branch=warehouse.branch,
             warehouse=warehouse,

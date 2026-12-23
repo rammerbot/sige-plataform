@@ -137,7 +137,7 @@ class StockDocument(TimeStampedModel, SoftDeleteModel, CompanyScopedModel):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     document_type = models.CharField(max_length=30, choices=TYPE_CHOICES, verbose_name="Tipo")
-    number = models.CharField(max_length=40, verbose_name="Número")
+    number = models.CharField(max_length=64, verbose_name="Número")
     status = models.CharField(
         max_length=20, choices=STATUS_CHOICES, default=STATUS_DRAFT, verbose_name="Estado"
     )
@@ -360,7 +360,7 @@ class StockTransfer(TimeStampedModel, SoftDeleteModel, CompanyScopedModel):
     ]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    number = models.CharField(max_length=40, verbose_name="Número")
+    number = models.CharField(max_length=64, verbose_name="Número")
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default=STATUS_DRAFT)
     warehouse_from = models.ForeignKey(
         "warehouses.Warehouse",
