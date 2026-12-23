@@ -1,0 +1,214 @@
+# Generado por LFGitignore - https://lfgitignore.com
+# Creado: 2026-12-23 04:03:18 UTC
+# Tecnologías: Python, virtualenv, Next.js, Deno
+.env
+
+### Python ###
+# Directorio de caché de bytecode de Python
+__pycache__/
+*.py[codz]
+# Archivos de clases de Python/Jython
+*$py.class
+# Perfil predeterminado de IPython
+profile_default/
+# Objeto compartido
+*.so
+# Configuración de IPython
+ipython_config.py
+# Indicador de versión de Python
+.Python
+# Directorio de resultados de compilación
+build/
+# Paquetes egg de desarrollo de Python
+develop-eggs/
+# Directorio de distribución
+dist/
+# Archivos descargados
+downloads/
+# Paquetes egg de Python
+eggs/
+# Directorio de paquetes egg de Python
+.eggs/
+# Directorio de bibliotecas
+lib/
+# Directorio de bibliotecas de 64 bits
+lib64/
+# Componentes de Buildout
+parts/
+# Distribución del código fuente de Python
+sdist/
+var/
+# Paquetes wheel de Python
+wheels/
+# Paquetes wheel de Python compartidos
+share/python-wheels/
+# Metadatos de paquetes de Python
+*.egg-info/
+# Configuración instalada de Buildout
+.installed.cfg
+# Paquete egg de Python
+*.egg
+# Archivo de manifiesto de Python
+MANIFEST
+# Archivos de manifiesto
+*.manifest
+# Archivo de especificación de PyInstaller
+*.spec
+# Registro de instalación de pip
+pip-log.txt
+# Archivo de marcador de pip
+pip-delete-this-directory.txt
+# Informe de cobertura HTML
+htmlcov/
+# Entornos de pruebas de tox
+.tox/
+# Entornos de pruebas de nox
+.nox/
+# Archivo de datos de cobertura
+.coverage
+# Archivos de datos de cobertura
+.coverage.*
+# Directorio de caché
+.cache
+# Resultados de pruebas de Nose
+nosetests.xml
+# Informe de cobertura XML
+coverage.xml
+# Código fuente anotado con cobertura
+*.cover
+*.py.cover
+# Datos de cobertura LCOV
+*.lcov
+# Datos de pruebas de Hypothesis
+.hypothesis/
+# Directorio de caché de pytest
+.pytest_cache/
+# Informes de cobertura
+cover/
+# Catálogos de mensajes compilados
+*.mo
+# Plantilla de catálogo de mensajes
+*.pot
+# Archivo de registro
+*.log
+# Configuración local de Django
+local_settings.py
+# Base de datos SQLite
+db.sqlite3
+# Diario de SQLite
+db.sqlite3-journal
+# Carpeta de instancia de Flask
+instance/
+# Caché de Flask-Assets
+.webassets-cache
+# Caché de Scrapy
+.scrapy
+# Resultados de compilación de Sphinx
+docs/_build/
+# Directorio de PyBuilder
+.pybuilder/
+# Directorio de compilación de Maven
+target/
+# Puntos de control de cuadernos Jupyter
+.ipynb_checkpoints
+.pdm-python
+.pdm-build/
+.pixi/*
+# Paquetes de PEP 582
+__pypackages__/
+!.pixi/config.toml
+# Archivo PID de Celery beat
+celerybeat.pid
+# Archivos compilados de Sage
+*.sage.py
+celerybeat-schedule*
+# Variables de entorno
+.env
+*.rdb
+.envrc
+*.aof
+# Entorno virtual de Python
+.venv
+# Archivo de identificador de proceso
+*.pid
+# Directorio del entorno virtual
+env/
+mnesia/
+# Directorio del entorno virtual
+venv/
+rabbitmq/
+# Copia de seguridad del entorno
+env.bak/
+rabbitmq-data/
+activemq-data/
+# Copia de seguridad del entorno virtual
+venv.bak/
+# Proyecto de Spyder
+.spyderproject
+# Configuración del proyecto Spyder
+.spyproject
+# Refactorización de Python con rope
+.ropeproject
+/site
+# Caché del comprobador de tipos mypy
+.mypy_cache/
+# Configuración del demonio de mypy
+.dmypy.json
+# Configuración del demonio de mypy
+dmypy.json
+# Comprobador de tipos Pyre
+.pyre/
+# Analizador estático pytype
+.pytype/
+# Símbolos de depuración de Cython
+cython_debug/
+.abstra/
+.ruff_cache/
+.pypirc
+marimo/_static/
+marimo/_lsp/
+__marimo__/
+.streamlit/secrets.toml
+tempCodeRunnerFile.py
+
+### virtualenv ###
+.venv/
+.python-version
+[Bb]in
+[Ii]nclude
+pyvenv.cfg
+[Ll]ib
+[Ll]ib64
+pip-selfcheck.json
+[Ll]ocal
+[Ss]cripts
+
+### Next.js ###
+# Configuración de carpetas de macOS (Desktop Services Store)
+.DS_Store
+/node_modules
+/.pnp
+.pnp.js
+/build
+/coverage
+/.next/
+/out/
+# Certificado Privacy Enhanced Mail
+*.pem
+# Registros de depuración de npm
+npm-debug.log*
+# Registros de depuración de Yarn
+yarn-debug.log*
+# Registros de errores de Yarn
+yarn-error.log*
+.env*.local
+# Vinculación y configuración del proyecto de Vercel CLI
+.vercel
+# Información de compilación de TypeScript
+*.tsbuildinfo
+next-env.d.ts
+
+### Deno ###
+# Caché de Deno local al proyecto (DENO_DIR)
+.deno/
+coverage/

@@ -1,0 +1,13 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --brand-primary: #EF7522;
+  --brand-text: #20272B;
+}
+
+body {
+  color: var(--brand-text);
+  background: #ffffff;
+}
