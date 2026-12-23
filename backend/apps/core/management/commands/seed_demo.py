@@ -389,6 +389,57 @@ class Command(BaseCommand):
             defaults={"tenant": tenant, "name": "Gastos operativos"},
         )
 
+
+        self.stdout.write("Creando fiscalidad demo...")
+        from apps.taxes.models import Tax, TaxRate
+        from apps.invoicing.models import DocumentSeries, EmissionProvider, DocumentTemplate
+        tax, _ = Tax.objects.get_or_create(
+            company=company, code="IVA",
+            defaults={"tenant": tenant, "name": "Impuesto al valor agregado", "tax_type": Tax.TaxType.VAT},
+        )
+        TaxRate.objects.get_or_create(
+            company=company, code="IVA16",
+            defaults={
+                "tenant": tenant, "tax": tax, "name": "IVA 16%", "rate_percent": Decimal("16.00"),
+                "valid_from": timezone.localdate(), "is_default": True,
+            },
+        )
+        TaxRate.objects.get_or_create(
+            company=company, code="IVA0",
+            defaults={
+                "tenant": tenant, "tax": tax, "name": "IVA 0% / Exento", "rate_percent": Decimal("0"),
+                "valid_from": timezone.localdate(),
+            },
+        )
+        DocumentSeries.objects.get_or_create(
+            company=company, code="FAC-A",
+            defaults={
+                "tenant": tenant, "name": "Facturas serie A", "document_type": "invoice",
+                "prefix": "A-", "next_number": 1, "padding": 8, "is_fiscal": True,
+                "control_number_next": 1, "branch": branch,
+            },
+        )
+        DocumentSeries.objects.get_or_create(
+            company=company, code="NC-A",
+            defaults={
+                "tenant": tenant, "name": "Notas de crédito A", "document_type": "credit_note",
+                "prefix": "NC-", "next_number": 1, "padding": 8, "is_fiscal": True, "branch": branch,
+            },
+        )
+        EmissionProvider.objects.get_or_create(
+            company=company, code="MANUAL",
+            defaults={
+                "tenant": tenant, "name": "Emisión manual", "provider_type": "manual", "is_default": True,
+            },
+        )
+        DocumentTemplate.objects.get_or_create(
+            company=company, code="FAC-DEFAULT",
+            defaults={
+                "tenant": tenant, "name": "Plantilla factura", "document_type": "invoice",
+                "body_html": "<h1>Factura {{number}}</h1>", "is_default": True,
+            },
+        )
+
         self.stdout.write(self.style.SUCCESS("Demo listo."))
         self.stdout.write("  Usuario demo: demo@sige.rammerbot.com / Demo1234!")
         self.stdout.write("  Admin plataforma: admin@rammerbot.com / Admin1234!")
