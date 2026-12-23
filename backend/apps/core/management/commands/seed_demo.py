@@ -314,6 +314,50 @@ class Command(BaseCommand):
         )
 
 
+
+        self.stdout.write("Creando cliente y canal de ventas demo...")
+        from apps.customers.models import Customer, CustomerContact
+        from apps.sales.models import PaymentMethod, CommissionRule
+        from apps.catalog.models import SalesChannel as CatChannel
+
+        customer, _ = Customer.objects.get_or_create(
+            company=company, code="CLI-DEMO",
+            defaults={
+                "tenant": tenant,
+                "person_type": Customer.PersonType.LEGAL,
+                "legal_name": "Cliente Demo CA",
+                "trade_name": "CliDemo",
+                "tax_id": "J-33333333-3",
+                "email": "cliente@demo.com",
+                "credit_limit": Decimal("5000.00"),
+                "credit_days": 30,
+                "classification": Customer.Classification.WHOLESALE,
+            },
+        )
+        CustomerContact.objects.get_or_create(
+            company=company, customer=customer, name="Compras Cliente",
+            defaults={"tenant": tenant, "email": "compras@cliente.com", "is_primary": True},
+        )
+        PaymentMethod.objects.get_or_create(
+            company=company, code="CASH",
+            defaults={"tenant": tenant, "name": "Efectivo", "method_type": PaymentMethod.MethodType.CASH},
+        )
+        PaymentMethod.objects.get_or_create(
+            company=company, code="TRANSFER",
+            defaults={
+                "tenant": tenant, "name": "Transferencia",
+                "method_type": PaymentMethod.MethodType.TRANSFER, "requires_reference": True,
+            },
+        )
+        PaymentMethod.objects.get_or_create(
+            company=company, code="CREDIT",
+            defaults={"tenant": tenant, "name": "Crédito cliente", "method_type": PaymentMethod.MethodType.CREDIT},
+        )
+        CommissionRule.objects.get_or_create(
+            company=company, name="General 2%",
+            defaults={"tenant": tenant, "percent": Decimal("2.00")},
+        )
+
         self.stdout.write(self.style.SUCCESS("Demo listo."))
         self.stdout.write("  Usuario demo: demo@sige.rammerbot.com / Demo1234!")
         self.stdout.write("  Admin plataforma: admin@rammerbot.com / Admin1234!")
