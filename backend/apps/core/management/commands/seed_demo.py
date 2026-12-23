@@ -39,6 +39,15 @@ class Command(BaseCommand):
 
     @transaction.atomic
     def handle(self, *args, **options):
+        from django.db import connection
+        tables = connection.introspection.table_names()
+        required = ["permissions_permission", "accounts_user", "tenants_tenant"]
+        missing = [t for t in required if t not in tables]
+        if missing:
+            self.stderr.write(self.style.ERROR(
+                "Faltan tablas: %s. Ejecuta primero: python manage.py migrate" % missing
+            ))
+            raise SystemExit(1)
         self.stdout.write("Creando permisos base...")
         for code, name, module in DEFAULT_PERMISSIONS:
             Permission.objects.get_or_create(
@@ -217,6 +226,70 @@ class Command(BaseCommand):
         if created:
             admin.set_password("Admin1234!")
             admin.save()
+
+        
+        # --- Fase 3: catálogo e inventario demo ---
+        self.stdout.write("Creando catálogo demo...")
+        from decimal import Decimal
+        from apps.catalog.models import Category, Brand, UnitOfMeasure, Product, SalesChannel, PriceList
+        from apps.inventory.services import InventoryService
+
+        unit, _ = UnitOfMeasure.objects.get_or_create(
+            company=company, code="UND",
+            defaults={"tenant": tenant, "name": "Unidad", "is_base": True},
+        )
+        UnitOfMeasure.objects.get_or_create(
+            company=company, code="CAJ",
+            defaults={"tenant": tenant, "name": "Caja", "symbol": "cj"},
+        )
+        cat, _ = Category.objects.get_or_create(
+            company=company, code="AUTO",
+            defaults={"tenant": tenant, "name": "Automotriz"},
+        )
+        brand, _ = Brand.objects.get_or_create(
+            company=company, name="Genérico",
+            defaults={"tenant": tenant},
+        )
+        SalesChannel.objects.get_or_create(
+            company=company, code="POS",
+            defaults={"tenant": tenant, "name": "Punto de venta"},
+        )
+        PriceList.objects.get_or_create(
+            company=company, code="GENERAL",
+            defaults={"tenant": tenant, "name": "Lista general", "currency": "VES", "is_default": True},
+        )
+
+        products_data = [
+            ("ACE-20W50", "Aceite 20W50 1L", Decimal("12.50"), Decimal("22.00"), Decimal("10")),
+            ("FIL-ACE", "Filtro de aceite", Decimal("5.00"), Decimal("12.00"), Decimal("15")),
+            ("BUJ-STD", "Bujía estándar", Decimal("3.00"), Decimal("8.50"), Decimal("20")),
+        ]
+        warehouse = Warehouse.objects.filter(company=company).first()
+        for sku, name, cost, price, qty in products_data:
+            prod, created = Product.objects.get_or_create(
+                company=company, sku=sku,
+                defaults={
+                    "tenant": tenant,
+                    "name": name,
+                    "category": cat,
+                    "brand": brand,
+                    "unit": unit,
+                    "cost": cost,
+                    "sale_price": price,
+                    "min_stock": Decimal("5"),
+                    "track_inventory": True,
+                    "product_type": Product.TYPE_PHYSICAL,
+                },
+            )
+            if created and warehouse:
+                InventoryService.create_initial_stock(
+                    company=company,
+                    warehouse=warehouse,
+                    product=prod,
+                    quantity=qty,
+                    unit_cost=cost,
+                )
+
 
         self.stdout.write(self.style.SUCCESS("Demo listo."))
         self.stdout.write("  Usuario demo: demo@sige.rammerbot.com / Demo1234!")

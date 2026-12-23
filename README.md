@@ -146,11 +146,25 @@ docker compose exec backend python manage.py createsuperuser
 
 ---
 
-**Estado actual**: Fase 2 (Núcleo empresarial) implementada — modelos, middleware, autenticación JWT y tests de aislamiento.  
+**Estado actual**: Fase 3 (Catálogo e inventario) implementada — productos, existencias, kardex, transferencias, alertas y tests.  
 **Propietario de producto**: Familia RammerBot  
 **Desarrollado por**: NovaCode Solutions (equipo de desarrollo asignado)
 
 ---
+
+## Fase 3 – Catálogo e inventario (implementado)
+
+Según especificación §§8–9 y tablas E/F del diseño de BD:
+
+- Categorías jerárquicas, marcas, unidades y conversiones
+- Productos (físico, servicio, combo, receta, fabricado, no inventariable) + variantes
+- Listas de precios, canales y precios por canal
+- `StockBalance` (físico, reservado, disponible, tránsito, dañado, cuarentena)
+- Documentos de inventario + kardex (`StockMovement`) inmutable
+- `InventoryService`: entradas/salidas atómicas, promedio ponderado, sin float
+- Transferencias (RB-012), alertas de stock mínimo/agotado
+- API: `/api/v1/catalog/*`, `/api/v1/inventory/*`
+- Tests: `tests/test_inventory.py`
 
 ## Fase 2 – Núcleo empresarial (implementado)
 
