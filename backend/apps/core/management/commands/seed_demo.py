@@ -291,6 +291,29 @@ class Command(BaseCommand):
                 )
 
 
+        
+        self.stdout.write("Creando proveedor demo...")
+        from apps.suppliers.models import Supplier, SupplierContact
+        from datetime import date as date_cls
+        from apps.purchasing.models import PurchaseOrder, PurchaseOrderLine
+        supplier, _ = Supplier.objects.get_or_create(
+            company=company, code="PROV-DEMO",
+            defaults={
+                "tenant": tenant,
+                "legal_name": "Proveedor Demo CA",
+                "trade_name": "ProvDemo",
+                "tax_id": "J-22222222-2",
+                "currency": "USD",
+                "credit_days": 15,
+                "email": "compras@provdemo.com",
+            },
+        )
+        SupplierContact.objects.get_or_create(
+            company=company, supplier=supplier, name="Contacto Compras",
+            defaults={"tenant": tenant, "email": "contacto@provdemo.com", "is_primary": True},
+        )
+
+
         self.stdout.write(self.style.SUCCESS("Demo listo."))
         self.stdout.write("  Usuario demo: demo@sige.rammerbot.com / Demo1234!")
         self.stdout.write("  Admin plataforma: admin@rammerbot.com / Admin1234!")

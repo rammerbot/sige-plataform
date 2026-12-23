@@ -146,11 +146,23 @@ docker compose exec backend python manage.py createsuperuser
 
 ---
 
-**Estado actual**: Fase 3 (Catálogo e inventario) implementada — productos, existencias, kardex, transferencias, alertas y tests.  
+**Estado actual**: Fase 4 (Compras y proveedores) implementada — proveedores, OC, recepciones→inventario, facturas.  
 **Propietario de producto**: Familia RammerBot  
 **Desarrollado por**: NovaCode Solutions (equipo de desarrollo asignado)
 
 ---
+
+## Fase 4 – Compras y proveedores (implementado)
+
+Según especificación §§7 y 10:
+
+- Proveedores, contactos, documentos, productos asociados
+- Órdenes de compra (estados: borrador→aprobada→enviada→parcial/recibida)
+- Recepciones totales/parciales → kardex automático (CA-04)
+- Facturas de proveedor (contado/crédito)
+- Costos adicionales (flete, seguro, aduanas…)
+- API: `/api/v1/suppliers/`, `/api/v1/purchasing/orders|receipts|invoices/`
+- Tests: `tests/test_purchasing.py`
 
 ## Fase 3 – Catálogo e inventario (implementado)
 

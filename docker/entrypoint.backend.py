@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Entrypoint multiplataforma: espera Postgres, migra (opcional) y ejecuta el comando."""
+"""Entrypoint SIGE: espera Postgres, migra con candado advisory, arranca comando."""
 import os
 import socket
 import subprocess
@@ -21,15 +21,44 @@ def wait_for_postgres(host: str, port: int, attempts: int = 90) -> None:
 
 
 def run_migrate() -> None:
-    print("==> Aplicando migraciones...", flush=True)
-    result = subprocess.run(
-        [sys.executable, "manage.py", "migrate", "--noinput", "--verbosity", "1"],
-        check=False,
-    )
+    print("==> Aplicando migraciones (con candado)...", flush=True)
+    script = r"""
+import os, sys, time
+os.environ.setdefault(
+    "DJANGO_SETTINGS_MODULE",
+    os.environ.get("DJANGO_SETTINGS_MODULE", "config.settings.development"),
+)
+import django
+django.setup()
+from django.db import connection
+from django.core.management import call_command
+
+LOCK_ID = 87451203
+
+def acquire():
+    with connection.cursor() as c:
+        while True:
+            c.execute("SELECT pg_try_advisory_lock(%s)", [LOCK_ID])
+            if c.fetchone()[0]:
+                return
+            print("==> Otro proceso está migrando, esperando...", flush=True)
+            time.sleep(2)
+
+def release():
+    with connection.cursor() as c:
+        c.execute("SELECT pg_advisory_unlock(%s)", [LOCK_ID])
+
+acquire()
+try:
+    call_command("migrate", interactive=False, verbosity=1)
+    print("==> Migraciones OK", flush=True)
+finally:
+    release()
+"""
+    result = subprocess.run([sys.executable, "-c", script], check=False)
     if result.returncode != 0:
         print("ERROR: migrate falló", flush=True)
         sys.exit(result.returncode)
-    print("==> Migraciones OK", flush=True)
 
 
 def main() -> None:
@@ -37,15 +66,12 @@ def main() -> None:
     host = os.environ.get("POSTGRES_HOST", "db")
     port = int(os.environ.get("POSTGRES_PORT", "5432"))
     wait_for_postgres(host, port)
-
-    # Solo el servicio backend aplica migraciones (evita race con celery)
-    if os.environ.get("RUN_MIGRATE", "0") == "1":
+    if os.environ.get("RUN_MIGRATE", "1") == "1":
         run_migrate()
     else:
-        print("==> RUN_MIGRATE!=1, se omite migrate", flush=True)
-
+        print("==> RUN_MIGRATE=0, se omite migrate", flush=True)
     if not sys.argv[1:]:
-        print("ERROR: no se indicó comando a ejecutar", flush=True)
+        print("ERROR: no se indicó comando", flush=True)
         sys.exit(1)
     print(f"==> Arrancando: {' '.join(sys.argv[1:])}", flush=True)
     os.execvp(sys.argv[1], sys.argv[1:])
