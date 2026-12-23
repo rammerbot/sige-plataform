@@ -358,6 +358,37 @@ class Command(BaseCommand):
             defaults={"tenant": tenant, "percent": Decimal("2.00")},
         )
 
+
+        self.stdout.write("Creando finanzas demo...")
+        from apps.currencies.models import Currency, ExchangeRate
+        from apps.cash_registers.models import CashRegister
+        from apps.treasury.models import FinancialAccount
+        from apps.expenses.models import ExpenseCategory
+
+        Currency.objects.get_or_create(code="VES", defaults={"name": "Bolívar", "symbol": "Bs"})
+        Currency.objects.get_or_create(code="USD", defaults={"name": "Dólar", "symbol": "$"})
+        ExchangeRate.objects.get_or_create(
+            company=company, base_currency="USD", quote_currency="VES",
+            effective_date=timezone.localdate(),
+            defaults={"tenant": tenant, "rate": Decimal("36.50"), "source": "manual"},
+        )
+        CashRegister.objects.get_or_create(
+            company=company, code="CAJA-1",
+            defaults={"tenant": tenant, "name": "Caja principal", "branch": branch, "currency": "VES"},
+        )
+        FinancialAccount.objects.get_or_create(
+            company=company, code="BANCO-VES",
+            defaults={"tenant": tenant, "name": "Banco VES", "account_type": "bank", "currency": "VES", "branch": branch},
+        )
+        FinancialAccount.objects.get_or_create(
+            company=company, code="BANCO-USD",
+            defaults={"tenant": tenant, "name": "Banco USD", "account_type": "bank", "currency": "USD", "branch": branch},
+        )
+        ExpenseCategory.objects.get_or_create(
+            company=company, code="OPS",
+            defaults={"tenant": tenant, "name": "Gastos operativos"},
+        )
+
         self.stdout.write(self.style.SUCCESS("Demo listo."))
         self.stdout.write("  Usuario demo: demo@sige.rammerbot.com / Demo1234!")
         self.stdout.write("  Admin plataforma: admin@rammerbot.com / Admin1234!")

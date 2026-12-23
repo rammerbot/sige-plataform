@@ -133,6 +133,11 @@ class SalesService:
         sale.updated_by = user
         sale.save()
 
+        # CxC automática por saldo a crédito (Spec §15 / CA-08)
+        if sale.amount_due and sale.amount_due > 0:
+            from apps.receivables.services import ReceivableService
+            ReceivableService.create_from_sale(sale, user=user)
+
         cls._generate_commission(sale)
         return sale
 
