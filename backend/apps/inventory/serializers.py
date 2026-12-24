@@ -94,3 +94,56 @@ class StockAlertSerializer(serializers.ModelSerializer):
             "warehouse", "message", "is_resolved", "created_at",
         ]
         read_only_fields = fields
+
+
+from apps.inventory.models import StockCount, StockCountLine, ProductLot, SerialNumber
+
+class StockCountLineSerializer(serializers.ModelSerializer):
+    product_sku = serializers.CharField(source="product.sku", read_only=True)
+    product_name = serializers.CharField(source="product.name", read_only=True)
+
+    class Meta:
+        model = StockCountLine
+        fields = [
+            "id", "product", "product_sku", "product_name", "variant",
+            "system_quantity", "counted_quantity", "difference",
+        ]
+        read_only_fields = ["id", "system_quantity", "difference"]
+
+
+class StockCountSerializer(serializers.ModelSerializer):
+    lines = StockCountLineSerializer(many=True, read_only=True)
+    warehouse_code = serializers.CharField(source="warehouse.code", read_only=True)
+
+    class Meta:
+        model = StockCount
+        fields = [
+            "id", "number", "warehouse", "warehouse_code", "status", "count_date",
+            "notes", "approved_at", "approved_by", "lines", "created_at",
+        ]
+        read_only_fields = ["id", "number", "status", "approved_at", "approved_by"]
+
+
+class ProductLotSerializer(serializers.ModelSerializer):
+    product_sku = serializers.CharField(source="product.sku", read_only=True)
+
+    class Meta:
+        model = ProductLot
+        fields = [
+            "id", "product", "product_sku", "variant", "lot_number",
+            "manufactured_at", "expires_at", "warehouse", "quantity", "supplier_ref",
+            "is_active", "created_at",
+        ]
+        read_only_fields = ["id"]
+
+
+class SerialNumberSerializer(serializers.ModelSerializer):
+    product_sku = serializers.CharField(source="product.sku", read_only=True)
+
+    class Meta:
+        model = SerialNumber
+        fields = [
+            "id", "product", "product_sku", "variant", "serial", "warehouse",
+            "status", "lot", "is_active", "created_at",
+        ]
+        read_only_fields = ["id"]

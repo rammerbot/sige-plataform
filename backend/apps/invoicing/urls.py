@@ -1,7 +1,8 @@
 from django.urls import path, include
 from rest_framework.routers import DefaultRouter
 from .views import (
-    DocumentSeriesViewSet, DocumentTemplateViewSet, EmissionProviderViewSet, FiscalDocumentViewSet,
+    DocumentSeriesViewSet, DocumentTemplateViewSet, EmissionProviderViewSet,
+    FiscalDocumentViewSet, FiscalDocumentPDFView,
 )
 
 router = DefaultRouter()
@@ -10,4 +11,7 @@ router.register("templates", DocumentTemplateViewSet, basename="document-templat
 router.register("providers", EmissionProviderViewSet, basename="emission-providers")
 router.register("documents", FiscalDocumentViewSet, basename="fiscal-documents")
 
-urlpatterns = [path("", include(router.urls))]
+urlpatterns = [
+    path("documents/<uuid:pk>/pdf/", FiscalDocumentPDFView.as_view(), name="fiscal-doc-pdf"),
+    path("", include(router.urls)),
+]

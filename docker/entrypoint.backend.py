@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Entrypoint SIGE: espera Postgres, migra con candado advisory, arranca comando."""
+"""Entrypoint SIGE: espera Postgres, makemigrations + migrate con candado, arranca comando."""
 import os
 import socket
 import subprocess
@@ -50,6 +50,8 @@ def release():
 
 acquire()
 try:
+    # Genera migraciones faltantes de apps nuevas (Fase 9) sin interacción
+    call_command("makemigrations", "production", "marketing", "data_imports", "integrations", "notifications", interactive=False, verbosity=1)
     call_command("migrate", interactive=False, verbosity=1)
     print("==> Migraciones OK", flush=True)
 finally:

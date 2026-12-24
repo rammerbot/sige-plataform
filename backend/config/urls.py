@@ -25,4 +25,23 @@ urlpatterns = [
     path("api/v1/expenses/", include("apps.expenses.urls")),
     path("api/v1/taxes/", include("apps.taxes.urls")),
     path("api/v1/invoicing/", include("apps.invoicing.urls")),
+    path("api/v1/reports/", include("apps.reports.urls")),
+
+    path("api/v1/pos/", include("apps.pos.urls")),
+
+    path("api/v1/commissions/", include("apps.commissions.urls")),
+
+    path("api/v1/permissions/", include("apps.permissions.urls")),
+
+    path("api/v1/audit/", include("apps.audit.urls")),
+
+    path("api/v1/production/", include("apps.production.urls")),
+
+    path("api/v1/marketing/", include("apps.marketing.urls")),
+
+    path("api/v1/imports/", include("apps.imports.urls")),
+
+    path("api/v1/integrations/", include("apps.integrations.urls")),
+
+    path("api/v1/notifications/", include("apps.notifications.urls")),
 ]

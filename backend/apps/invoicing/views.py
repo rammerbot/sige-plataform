@@ -2,6 +2,7 @@ from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.exceptions import ValidationError
+from apps.core.permissions import IsAuthenticatedAndActive, IsTenantMember
 from apps.catalog.views import CompanyScopedMixin
 from apps.core.tenant_resolve import resolve_tenant_context
 from .models import DocumentSeries, DocumentTemplate, EmissionProvider, FiscalDocument
@@ -128,3 +129,25 @@ class FiscalDocumentViewSet(CompanyScopedMixin, viewsets.ModelViewSet):
         except Exception as e:
             raise ValidationError(str(e))
         return Response(FiscalDocumentSerializer(doc).data)
+
+
+from rest_framework.views import APIView
+from django.http import HttpResponse as DjangoHttpResponse
+
+
+class FiscalDocumentPDFView(APIView):
+    permission_classes = [IsAuthenticatedAndActive, IsTenantMember]
+
+    def get(self, request, pk):
+        from apps.invoicing.models import FiscalDocument
+        from apps.invoicing.pdf import generate_fiscal_pdf
+        company = getattr(request, "company", None)
+        qs = FiscalDocument.objects.all()
+        if company:
+            qs = qs.filter(company=company)
+        doc = qs.get(pk=pk)
+        content = generate_fiscal_pdf(doc)
+        content_type = "application/pdf" if content[:4] == b"%PDF" else "text/html; charset=utf-8"
+        resp = DjangoHttpResponse(content, content_type=content_type)
+        resp["Content-Disposition"] = f'inline; filename="{doc.number}.pdf"'
+        return resp

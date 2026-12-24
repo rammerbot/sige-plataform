@@ -86,3 +86,45 @@ class TreasuryService:
             transfer_group=group,
         )
         return out_mov, in_mov
+
+
+class ReconciliationService:
+    """Conciliación bancaria con matching de movimientos (spec 14.3)."""
+
+    @classmethod
+    def start(cls, company, account, period_start, period_end, statement_balance):
+        from apps.treasury.models import BankReconciliation, FinancialMovement
+        from django.db.models import Sum
+        system_balance = account.balance
+        rec = BankReconciliation.objects.create(
+            tenant=company.tenant,
+            company=company,
+            account=account,
+            period_start=period_start,
+            period_end=period_end,
+            statement_balance=statement_balance,
+            system_balance=system_balance,
+            difference=statement_balance - system_balance,
+            status=BankReconciliation.Status.IN_PROGRESS,
+        )
+        return rec
+
+    @classmethod
+    def mark_reconciled(cls, reconciliation, movement_ids):
+        from apps.treasury.models import FinancialMovement
+        FinancialMovement.objects.filter(
+            company=reconciliation.company,
+            account=reconciliation.account,
+            id__in=movement_ids,
+        ).update(is_reconciled=True)
+        return reconciliation
+
+    @classmethod
+    def complete(cls, reconciliation):
+        from django.utils import timezone
+        from apps.treasury.models import BankReconciliation
+        reconciliation.status = BankReconciliation.Status.COMPLETED
+        reconciliation.completed_at = timezone.now()
+        reconciliation.difference = reconciliation.statement_balance - reconciliation.system_balance
+        reconciliation.save()
+        return reconciliation

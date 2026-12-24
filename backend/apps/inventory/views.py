@@ -8,12 +8,14 @@ from rest_framework.exceptions import ValidationError
 from apps.inventory.models import (
     StockBalance, StockDocument, StockDocumentLine, StockMovement,
     StockTransfer, StockTransferLine, StockAlert,
+    StockCount, StockCountLine, ProductLot, SerialNumber,
 )
 from apps.inventory.serializers import (
     StockBalanceSerializer, StockDocumentSerializer, StockMovementSerializer,
     StockTransferSerializer, StockAlertSerializer,
+    StockCountSerializer, ProductLotSerializer, SerialNumberSerializer,
 )
-from apps.inventory.services import InventoryService, InsufficientStockError
+from apps.inventory.services import InventoryService, InsufficientStockError, PhysicalCountService, AlertService
 from apps.core.permissions import IsAuthenticatedAndActive, IsTenantMember
 from apps.catalog.views import CompanyScopedMixin
 
@@ -136,3 +138,111 @@ class StockAlertViewSet(CompanyScopedMixin, viewsets.ReadOnlyModelViewSet):
         return self.get_company_queryset(
             StockAlert.objects.filter(is_active=True).select_related("product", "warehouse")
         )
+
+
+
+class StockCountViewSet(CompanyScopedMixin, viewsets.ModelViewSet):
+    serializer_class = StockCountSerializer
+    filterset_fields = ["status", "warehouse"]
+
+    def get_queryset(self):
+        return self.get_company_queryset(
+            StockCount.objects.prefetch_related("lines__product").select_related("warehouse")
+        )
+
+    def perform_create(self, serializer):
+        company = getattr(self.request, "company", None)
+        if not company:
+            raise ValidationError({"company": "Se requiere X-Company-ID."})
+        warehouse_id = self.request.data.get("warehouse")
+        from apps.warehouses.models import Warehouse
+        warehouse = Warehouse.objects.get(id=warehouse_id, company=company)
+        count_date = self.request.data.get("count_date") or date.today().isoformat()
+        product_ids = self.request.data.get("product_ids")
+        session = PhysicalCountService.open_session(
+            company=company,
+            warehouse=warehouse,
+            count_date=count_date,
+            user=self.request.user,
+            notes=self.request.data.get("notes", ""),
+            product_ids=product_ids,
+        )
+        # replace serializer instance
+        self._created = session
+
+    def create(self, request, *args, **kwargs):
+        self.perform_create(None)
+        ser = self.get_serializer(self._created)
+        return Response(ser.data, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=["post"], url_path="record-line")
+    def record_line(self, request, pk=None):
+        session = self.get_object()
+        line_id = request.data.get("line_id")
+        qty = request.data.get("counted_quantity")
+        if line_id is None or qty is None:
+            raise ValidationError({"detail": "line_id y counted_quantity son requeridos"})
+        line = session.lines.get(id=line_id)
+        line = PhysicalCountService.record_count(line, qty)
+        return Response(StockCountSerializer(session).data)
+
+    @action(detail=True, methods=["post"])
+    def submit(self, request, pk=None):
+        session = PhysicalCountService.submit_for_review(self.get_object())
+        return Response(StockCountSerializer(session).data)
+
+    @action(detail=True, methods=["post"])
+    def approve(self, request, pk=None):
+        session = PhysicalCountService.approve_and_adjust(self.get_object(), user=request.user)
+        return Response(StockCountSerializer(session).data)
+
+
+class ProductLotViewSet(CompanyScopedMixin, viewsets.ModelViewSet):
+    serializer_class = ProductLotSerializer
+    filterset_fields = ["product", "warehouse"]
+
+    def get_queryset(self):
+        return self.get_company_queryset(ProductLot.objects.select_related("product", "warehouse"))
+
+    def perform_create(self, serializer):
+        company = getattr(self.request, "company", None)
+        if not company:
+            raise ValidationError({"company": "Se requiere X-Company-ID."})
+        serializer.save(company=company, tenant=company.tenant)
+
+
+class SerialNumberViewSet(CompanyScopedMixin, viewsets.ModelViewSet):
+    serializer_class = SerialNumberSerializer
+    filterset_fields = ["product", "warehouse", "status"]
+
+    def get_queryset(self):
+        return self.get_company_queryset(SerialNumber.objects.select_related("product", "warehouse"))
+
+    def perform_create(self, serializer):
+        company = getattr(self.request, "company", None)
+        if not company:
+            raise ValidationError({"company": "Se requiere X-Company-ID."})
+        serializer.save(company=company, tenant=company.tenant)
+
+
+class StockAlertViewSet(CompanyScopedMixin, viewsets.ReadOnlyModelViewSet):
+    serializer_class = StockAlertSerializer
+    filterset_fields = ["alert_type", "is_resolved", "warehouse"]
+
+    def get_queryset(self):
+        return self.get_company_queryset(
+            StockAlert.objects.select_related("product", "warehouse")
+        )
+
+    @action(detail=False, methods=["post"])
+    def refresh(self, request):
+        company = getattr(request, "company", None)
+        if not company:
+            raise ValidationError({"company": "Se requiere X-Company-ID."})
+        created = AlertService.refresh_for_company(company)
+        return Response({"created": len(created)})
+
+    @action(detail=True, methods=["post"])
+    def resolve(self, request, pk=None):
+        alert = AlertService.resolve(self.get_object())
+        return Response(StockAlertSerializer(alert).data)

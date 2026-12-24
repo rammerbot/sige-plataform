@@ -123,6 +123,11 @@ class SalesService:
         InventoryService.apply_document(doc, user=user)
 
         sale.status = Sale.Status.CONFIRMED
+        try:
+            from apps.commissions.services import CommissionService
+            CommissionService.calculate_for_sale(sale)
+        except Exception:
+            pass
         sale.confirmed_at = timezone.now()
         if sale.amount_paid <= 0 and sale.amount_due > 0:
             sale.payment_status = Sale.PaymentStatus.CREDIT
