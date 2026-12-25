@@ -98,13 +98,16 @@ class StockTransferViewSet(CompanyScopedMixin, viewsets.ModelViewSet):
         )
 
     def perform_create(self, serializer):
+        import uuid
         company = getattr(self.request, "company", None)
         if not company:
             raise ValidationError({"company": "Se requiere X-Company-ID."})
         lines_data = self.request.data.get("lines", [])
+        number = serializer.validated_data.get("number") or f"TR-{uuid.uuid4().hex[:10].upper()}"
         transfer = serializer.save(
             company=company,
             tenant=company.tenant,
+            number=number,
             created_by=self.request.user,
         )
         for line in lines_data:
@@ -230,9 +233,12 @@ class StockAlertViewSet(CompanyScopedMixin, viewsets.ReadOnlyModelViewSet):
     filterset_fields = ["alert_type", "is_resolved", "warehouse"]
 
     def get_queryset(self):
-        return self.get_company_queryset(
-            StockAlert.objects.select_related("product", "warehouse")
-        )
+        qs = StockAlert.objects.select_related("product", "warehouse")
+        resolved = self.request.query_params.get("is_resolved")
+        if resolved is not None:
+            val = str(resolved).lower() in ("1", "true", "yes")
+            qs = qs.filter(is_resolved=val)
+        return self.get_company_queryset(qs)
 
     @action(detail=False, methods=["post"])
     def refresh(self, request):

@@ -76,6 +76,7 @@ class StockTransferSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = StockTransfer
+        extra_kwargs = {"number": {"required": False, "allow_blank": True}}
         fields = [
             "id", "company", "number", "status",
             "warehouse_from", "warehouse_to", "transfer_date",
