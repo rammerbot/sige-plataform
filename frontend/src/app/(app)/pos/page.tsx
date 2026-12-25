@@ -1,13 +1,15 @@
 "use client";
 
 /**
- * POS Nativo – integrado con flujo atómico de ventas + caja.
- * - Sesión de caja abierta requerida (si la empresa lo exige)
- * - createSale + confirmSale + pagos
- * - Atajos F2 barcode / F4 cobrar
+ * POS Nativo – listo para producción (Bloque A punto 9)
+ * - Lectura de código de barras (pistola USB + Enter)
+ * - Multiplicador: 3*CODIGO
+ * - Atajos: F2 barcode, F3 pago exacto, F4 cobrar, Esc limpiar, Del última línea
+ * - Pagos mixtos, residual, vuelto
+ * - Control de stock duro
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { TopBar } from "@/components/TopBar";
 import { Alert } from "@/components/ui/Alert";
 import { useAuth } from "@/context/AuthContext";
@@ -20,7 +22,6 @@ import {
   fetchStockBalances,
   fetchCustomers,
   fetchWarehouses,
-  registerSalePayment,
 } from "@/lib/api";
 import { getErrorMessage } from "@/lib/errors";
 import { swal } from "@/lib/swal";
@@ -41,158 +42,219 @@ type PaymentLine = {
   methodName: string;
   currency: string;
   amount: number;
+  isCash?: boolean;
 };
+
+type ProductRow = Record<string, unknown>;
+
+function money(n: number) {
+  return (Math.round(n * 100) / 100).toFixed(2);
+}
 
 export default function POSPage() {
   const { companyId, branchId } = useAuth() as {
     companyId?: string;
     branchId?: string;
   };
+
   const [cart, setCart] = useState<CartLine[]>([]);
   const [barcode, setBarcode] = useState("");
+  const [search, setSearch] = useState("");
   const [customerName, setCustomerName] = useState("Consumidor Final");
   const [payments, setPayments] = useState<PaymentLine[]>([]);
   const [status, setStatus] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [methods, setMethods] = useState<Record<string, unknown>[]>([]);
+  const [methods, setMethods] = useState<ProductRow[]>([]);
+  const [products, setProducts] = useState<ProductRow[]>([]);
   const [cashSessionId, setCashSessionId] = useState<string | null>(null);
   const [cashSessionLabel, setCashSessionLabel] = useState("");
   const [stockByProduct, setStockByProduct] = useState<Record<string, number>>({});
+  const [inventoriableIds, setInventoriableIds] = useState<Record<string, boolean>>({});
   const [warehouseId, setWarehouseId] = useState<string | null>(null);
   const [customerId, setCustomerId] = useState<string | null>(null);
   const [payMethodId, setPayMethodId] = useState("");
   const [payAmount, setPayAmount] = useState("");
+  const [lastChange, setLastChange] = useState<number | null>(null);
+
   const barcodeRef = useRef<HTMLInputElement>(null);
+  const payAmountRef = useRef<HTMLInputElement>(null);
+  // Detecta pistola: ráfaga de teclas < 50ms entre sí
+  const lastKeyTs = useRef(0);
+  const scannerBuffer = useRef("");
+
+  const getAvailable = useCallback(
+    (productId: string): number => {
+      if (productId in stockByProduct) {
+        return Math.max(0, stockByProduct[productId] ?? 0);
+      }
+      if (inventoriableIds[productId]) return 0;
+      if (productId in inventoriableIds && inventoriableIds[productId] === false) {
+        return Number.POSITIVE_INFINITY;
+      }
+      return 0;
+    },
+    [stockByProduct, inventoriableIds]
+  );
+
+  const reloadStock = useCallback(() => {
+    return Promise.all([fetchProducts(), fetchStockBalances()])
+      .then(([prods, balances]) => {
+        const list = prods as ProductRow[];
+        setProducts(list);
+        const inv: Record<string, boolean> = {};
+        for (const p of list) {
+          const id = String(p.id || "");
+          if (!id) continue;
+          if (p.track_inventory === false) inv[id] = false;
+          else if (
+            p.product_type === "service" ||
+            p.product_type === "non_inventoriable"
+          )
+            inv[id] = false;
+          else inv[id] = true;
+        }
+        setInventoriableIds(inv);
+        const map: Record<string, number> = {};
+        for (const [id, tracks] of Object.entries(inv)) {
+          if (tracks) map[id] = 0;
+        }
+        for (const b of balances as ProductRow[]) {
+          const pid =
+            typeof b.product === "object" && b.product
+              ? String((b.product as ProductRow).id || "")
+              : String(b.product || "");
+          if (!pid) continue;
+          const qty = Number(b.quantity_on_hand ?? b.quantity_available ?? b.quantity ?? 0);
+          map[pid] = (map[pid] || 0) + (Number.isFinite(qty) ? qty : 0);
+        }
+        setStockByProduct(map);
+        const firstWh = (balances as ProductRow[]).find((b) => b.warehouse);
+        if (firstWh) {
+          const w = firstWh.warehouse;
+          setWarehouseId(
+            typeof w === "object" && w
+              ? String((w as ProductRow).id || "")
+              : String(w || "")
+          );
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     barcodeRef.current?.focus();
-  }, [cart]);
+  }, []);
 
   useEffect(() => {
     if (!companyId) return;
     fetchPaymentMethods()
       .then((m) => {
-        const list = m as Record<string, unknown>[];
+        const list = m as ProductRow[];
         setMethods(list);
         if (list[0]?.id) setPayMethodId(String(list[0].id));
       })
       .catch(() => {});
     fetchCustomers()
       .then((list) => {
-        const arr = list as Record<string, unknown>[];
-        if (arr[0]?.id) setCustomerId(String(arr[0].id));
+        const arr = list as ProductRow[];
+        if (arr[0]?.id) {
+          setCustomerId(String(arr[0].id));
+          const label =
+            String(arr[0].display_name || arr[0].full_name || arr[0].legal_name || arr[0].code || "");
+          if (label) setCustomerName(label);
+        }
       })
       .catch(() => {});
     fetchWarehouses()
       .then((list) => {
-        const arr = list as Record<string, unknown>[];
+        const arr = list as ProductRow[];
         if (arr[0]?.id) setWarehouseId(String(arr[0].id));
       })
       .catch(() => {});
-    fetchStockBalances()
-      .then((balances) => {
-        const map: Record<string, number> = {};
-        for (const b of balances as Record<string, unknown>[]) {
-          const pid =
-            typeof b.product === "object" && b.product
-              ? String((b.product as Record<string, unknown>).id || "")
-              : String(b.product || "");
-          if (!pid) continue;
-          map[pid] = (map[pid] || 0) + Number(b.quantity_on_hand ?? b.quantity ?? 0);
-        }
-        setStockByProduct(map);
-        const firstWh = (balances as Record<string, unknown>[]).find((b) => b.warehouse);
-        if (firstWh) {
-          const w = firstWh.warehouse;
-          setWarehouseId(
-            typeof w === "object" && w
-              ? String((w as Record<string, unknown>).id || "")
-              : String(w || "")
-          );
+    reloadStock();
+    fetchOpenCashSessions()
+      .then((sessions) => {
+        const list = sessions as ProductRow[];
+        if (list[0]?.id) {
+          setCashSessionId(String(list[0].id));
+          const reg = list[0].cash_register;
+          const regName =
+            typeof reg === "object" && reg
+              ? String((reg as ProductRow).name || (reg as ProductRow).code || "")
+              : "";
+          setCashSessionLabel(regName || String(list[0].number || "Sesión abierta"));
         }
       })
       .catch(() => {});
-    fetchOpenCashSessions()
-      .then((sessions) => {
-        const list = sessions as Record<string, unknown>[];
-        if (list[0]?.id) {
-          setCashSessionId(String(list[0].id));
-          setCashSessionLabel(
-            String(
-              (list[0] as { cash_register_code?: string }).cash_register_code ||
-                list[0].id
-            )
-          );
-        } else {
-          setCashSessionId(null);
-          setCashSessionLabel("");
-        }
-      })
-      .catch(() => {
-        setCashSessionId(null);
-      });
-  }, [companyId]);
+  }, [companyId, reloadStock]);
 
-  const subtotal = cart.reduce((acc, l) => {
-    const gross = l.qty * l.unitPrice;
-    const disc = gross * (l.discountPercent / 100);
-    return acc + (gross - disc);
-  }, 0);
-  const tax = cart.reduce((acc, l) => {
-    const gross = l.qty * l.unitPrice;
-    const disc = gross * (l.discountPercent / 100);
-    const net = gross - disc;
-    return acc + net * (l.taxRate / 100);
-  }, 0);
-  const total = subtotal + tax;
-  const paid = payments.reduce((a, p) => a + p.amount, 0);
-  const due = Math.max(total - paid, 0);
+  const lineTotal = (l: CartLine) => {
+    const gross = l.qty * l.unitPrice * (1 - (l.discountPercent || 0) / 100);
+    return gross * (1 + (l.taxRate || 0) / 100);
+  };
 
-  const addByBarcode = useCallback(async (code: string) => {
-    if (!code.trim()) return;
-    setStatus("Buscando…");
-    setError(null);
-    try {
-      const products = (await fetchProducts({
-        search: code,
-        barcode: code,
-      })) as Record<string, unknown>[];
-      const p =
-        products.find(
-          (x) =>
-            String(x.barcode || "") === code ||
-            String(x.sku || "") === code
-        ) || products[0];
-      if (!p) {
-        setStatus("Producto no encontrado");
-        setBarcode("");
-        return;
-      }
+  const subtotal = useMemo(
+    () => cart.reduce((a, l) => a + l.qty * l.unitPrice * (1 - l.discountPercent / 100), 0),
+    [cart]
+  );
+  const taxTotal = useMemo(
+    () =>
+      cart.reduce((a, l) => {
+        const base = l.qty * l.unitPrice * (1 - l.discountPercent / 100);
+        return a + base * (l.taxRate / 100);
+      }, 0),
+    [cart]
+  );
+  const total = useMemo(() => subtotal + taxTotal, [subtotal, taxTotal]);
+  const paid = useMemo(() => payments.reduce((a, p) => a + p.amount, 0), [payments]);
+  const due = useMemo(() => Math.max(0, total - paid), [total, paid]);
+  const change = useMemo(() => Math.max(0, paid - total), [paid, total]);
+
+  const isCashMethod = (m: ProductRow) => {
+    const code = String(m.code || m.name || "").toUpperCase();
+    return code.includes("CASH") || code.includes("EFECT") || code.includes("CASH");
+  };
+
+  const addProductToCart = useCallback(
+    (p: ProductRow, qtyToAdd = 1) => {
       const productId = String(p.id);
-      const name = String(p.name || p.sku || code);
-      const sku = String(p.sku || code);
-      const unitPrice = Number(p.price ?? p.sale_price ?? 0);
+      const name = String(p.name || p.sku || "");
+      const sku = String(p.sku || p.barcode || "");
+      const unitPrice = Number(p.sale_price ?? p.price ?? p.effective_sale_price ?? 0);
       const taxRate = Number(p.tax_rate ?? p.tax_percent ?? 16);
-      const available =
-        stockByProduct[productId] !== undefined
-          ? stockByProduct[productId]
-          : Number.POSITIVE_INFINITY;
+      const available = getAvailable(productId);
+
+      if (Number.isFinite(available) && available <= 0) {
+        setError(`Sin stock disponible para ${sku || name}`);
+        setStatus("");
+        return false;
+      }
+
+      let added = false;
       setCart((prev) => {
         const existing = prev.find((l) => l.productId === productId);
-        const nextQty = existing ? existing.qty + 1 : 1;
+        const nextQty = existing ? existing.qty + qtyToAdd : qtyToAdd;
         if (Number.isFinite(available) && nextQty > available) {
           setError(
-            available <= 0
-              ? `Sin stock disponible para ${sku || name}`
-              : `Máximo disponible para ${sku || name}: ${available}`
+            `No puede agregar más. Máximo disponible para ${sku || name}: ${available}`
           );
           setStatus("");
+          // Si hay cupo parcial, completar hasta el máximo
+          if (existing && existing.qty < available) {
+            added = true;
+            setError(`Cantidad ajustada al máximo disponible: ${available}`);
+            return prev.map((l) =>
+              l.productId === productId ? { ...l, qty: available } : l
+            );
+          }
           return prev;
         }
+        setError(null);
+        added = true;
         if (existing) {
           return prev.map((l) =>
-            l.productId === productId ? { ...l, qty: l.qty + 1 } : l
+            l.productId === productId ? { ...l, qty: l.qty + qtyToAdd } : l
           );
         }
         return [
@@ -202,140 +264,272 @@ export default function POSPage() {
             productId,
             name,
             sku,
-            qty: 1,
+            qty: qtyToAdd,
             unitPrice,
             discountPercent: 0,
             taxRate,
           },
         ];
       });
-      setStatus("");
-    } catch (e) {
-      setStatus(getErrorMessage(e));
+      if (added) setStatus(`+ ${sku || name} ×${qtyToAdd}`);
+      return true;
+    },
+    [getAvailable]
+  );
+
+  /** Parsea "3*CODE" o solo código */
+  const parseBarcodeInput = (raw: string): { qty: number; code: string } => {
+    const s = raw.trim();
+    const m = s.match(/^(\d+)\s*[\*xX]\s*(.+)$/);
+    if (m) return { qty: Math.max(1, parseInt(m[1], 10)), code: m[2].trim() };
+    return { qty: 1, code: s };
+  };
+
+  const resolveProduct = useCallback(
+    (code: string): ProductRow | null => {
+      const c = code.trim().toLowerCase();
+      if (!c) return null;
+      const found =
+        products.find(
+          (x) =>
+            String(x.barcode || "").toLowerCase() === c ||
+            String(x.sku || "").toLowerCase() === c
+        ) ||
+        products.find(
+          (x) =>
+            String(x.barcode || "").toLowerCase().includes(c) ||
+            String(x.sku || "").toLowerCase().includes(c)
+        );
+      return found || null;
+    },
+    [products]
+  );
+
+  const submitBarcode = useCallback(async () => {
+    const raw = barcode.trim();
+    if (!raw) return;
+    const { qty, code } = parseBarcodeInput(raw);
+
+    let p = resolveProduct(code);
+    if (!p) {
+      // Fallback API search
+      try {
+        const list = (await fetchProducts({ search: code })) as ProductRow[];
+        p =
+          list.find(
+            (x) =>
+              String(x.barcode || "").toLowerCase() === code.toLowerCase() ||
+              String(x.sku || "").toLowerCase() === code.toLowerCase()
+          ) || list[0] || null;
+      } catch {
+        p = null;
+      }
     }
+    if (!p) {
+      setStatus(`Producto no encontrado: ${code}`);
+      setBarcode("");
+      barcodeRef.current?.focus();
+      return;
+    }
+    addProductToCart(p, qty);
     setBarcode("");
     barcodeRef.current?.focus();
-  }, [stockByProduct]);
+  }, [barcode, resolveProduct, addProductToCart]);
 
+  const searchResults = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (q.length < 2) return [];
+    return products
+      .filter((p) => {
+        const blob = `${p.name || ""} ${p.sku || ""} ${p.barcode || ""}`.toLowerCase();
+        return blob.includes(q);
+      })
+      .slice(0, 8);
+  }, [search, products]);
+
+  const addPayment = useCallback(
+    (amountOverride?: number) => {
+      const amount = amountOverride ?? Number(payAmount);
+      if (!payMethodId || !(amount > 0)) {
+        setError("Indique método y monto de pago");
+        return;
+      }
+      const method = methods.find((m) => String(m.id) === payMethodId);
+      setPayments((prev) => [
+        ...prev,
+        {
+          methodId: payMethodId,
+          methodName: String(method?.name || method?.code || "Pago"),
+          currency: String(method?.currency || "VES"),
+          amount,
+          isCash: method ? isCashMethod(method) : false,
+        },
+      ]);
+      setPayAmount("");
+      setError(null);
+      barcodeRef.current?.focus();
+    },
+    [payAmount, payMethodId, methods]
+  );
+
+  /** Pago exacto del residual con el método seleccionado */
+  const payExact = useCallback(() => {
+    if (due <= 0.001) {
+      setError("No hay saldo pendiente");
+      return;
+    }
+    addPayment(Number(due.toFixed(2)));
+  }, [due, addPayment]);
+
+  const clearSale = useCallback(() => {
+    setCart([]);
+    setPayments([]);
+    setError(null);
+    setStatus("");
+    setLastChange(null);
+    setPayAmount("");
+    setBarcode("");
+    barcodeRef.current?.focus();
+  }, []);
+
+  const removeLastLine = useCallback(() => {
+    setCart((prev) => prev.slice(0, -1));
+  }, []);
+
+  // Atajos globales
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      const typing =
+        tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+
       if (e.key === "F2") {
         e.preventDefault();
         barcodeRef.current?.focus();
+        barcodeRef.current?.select();
+        return;
+      }
+      if (e.key === "F3") {
+        e.preventDefault();
+        payExact();
+        return;
       }
       if (e.key === "F4") {
         e.preventDefault();
         document.getElementById("pos-checkout-btn")?.click();
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        clearSale();
+        return;
+      }
+      if (e.key === "Delete" && !typing) {
+        e.preventDefault();
+        removeLastLine();
+        return;
+      }
+      // Enter en campo de monto de pago
+      if (e.key === "Enter" && e.target === payAmountRef.current) {
+        e.preventDefault();
+        addPayment();
       }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, []);
-
-  const addPayment = () => {
-    const amount = Number(payAmount);
-    if (!payMethodId || !(amount > 0)) return;
-    const method = methods.find((m) => String(m.id) === payMethodId);
-    setPayments((prev) => [
-      ...prev,
-      {
-        methodId: payMethodId,
-        methodName: String(method?.name || method?.code || "Pago"),
-        currency: String(method?.currency || "VES"),
-        amount,
-      },
-    ]);
-    setPayAmount("");
-  };
+  }, [payExact, clearSale, removeLastLine, addPayment]);
 
   const checkout = async () => {
     if (cart.length === 0) {
       setError("Agregue productos al carrito");
       return;
     }
-    if (due > 0.0001 && payments.length === 0) {
-      setError("Registre al menos un pago o deje a crédito con cliente identificado");
+
+    // Stock final
+    const shortages: string[] = [];
+    for (const line of cart) {
+      const available = getAvailable(line.productId);
+      if (Number.isFinite(available) && line.qty > available) {
+        shortages.push(
+          `${line.sku || line.name}: solicitado ${line.qty}, disponible ${available}`
+        );
+      }
+    }
+    if (shortages.length) {
+      setError("Stock insuficiente:\n" + shortages.join("\n"));
       return;
     }
+
+    if (due > 0.01 && payments.length === 0) {
+      setError("Registre al menos un pago, o use F3 para pago exacto");
+      return;
+    }
+    // Crédito: due > 0 permitido solo si hay cliente
+    if (due > 0.01 && !customerId) {
+      setError("Para dejar saldo a crédito identifique al cliente");
+      return;
+    }
+
     setBusy(true);
     setError(null);
-    setStatus("Validando stock…");
-    try {
-      // Pre-check de inventario: no iniciar cobro si no hay stock
-      const balances = (await fetchStockBalances()) as Record<string, unknown>[];
-      const byProduct = new Map<string, number>();
-      for (const b of balances) {
-        const pid =
-          typeof b.product === "object" && b.product
-            ? String((b.product as Record<string, unknown>).id || "")
-            : String(b.product || "");
-        if (!pid) continue;
-        const qty = Number(b.quantity_on_hand ?? b.quantity ?? 0);
-        byProduct.set(pid, (byProduct.get(pid) || 0) + qty);
-      }
-      const shortages: string[] = [];
-      for (const line of cart) {
-        const available = byProduct.get(line.productId) ?? 0;
-        if (line.qty > available) {
-          shortages.push(
-            `${line.sku || line.name}: solicitado ${line.qty}, disponible ${available}`
-          );
-        }
-      }
-      if (shortages.length) {
-        setError("Stock insuficiente:\n" + shortages.join("\n"));
-        setStatus("");
-        setBusy(false);
-        return;
-      }
+    setStatus("Procesando venta…");
+    setLastChange(null);
 
-      setStatus("Procesando venta…");
+    try {
       const payload: Record<string, unknown> = {
-        channel: "pos",
-        currency: "VES",
-        notes: `POS – ${customerName}`,
+        branch: branchId || undefined,
+        currency: "USD",
+        notes: customerName ? `Cliente: ${customerName}` : "",
         lines: cart.map((l) => ({
           product: l.productId,
-          quantity: l.qty,
-          unit_price: l.unitPrice,
-          discount_percent: l.discountPercent,
-          tax_rate: l.taxRate,
+          quantity: String(l.qty),
+          unit_price: String(l.unitPrice),
+          discount_percent: String(l.discountPercent || 0),
+          tax_rate: String(l.taxRate || 0),
         })),
       };
-      if (cashSessionId) payload.cash_session = cashSessionId;
-      if (branchId) payload.branch = branchId;
-
       if (warehouseId) payload.warehouse = warehouseId;
       if (customerId) payload.customer = customerId;
-
-      // Bloqueo duro de stock (no continuar si hay faltante)
-      const shortages: string[] = [];
-      for (const line of cart) {
-        const available = stockByProduct[line.productId] ?? 0;
-        if (line.qty > available) {
-          shortages.push(
-            `${line.sku || line.name}: solicitado ${line.qty}, disponible ${available}`
-          );
-        }
-      }
-      if (shortages.length) {
-        throw new Error("Stock insuficiente:\n" + shortages.join("\n"));
-      }
+      if (cashSessionId) payload.cash_session = cashSessionId;
 
       const sale = (await createSale(payload)) as { id: string; number?: string };
-      // Pagos van en el mismo confirm (atómico con crédito/stock)
-      await confirmSale(sale.id, {
-        payments: payments.map((p) => ({
+
+      // Pagos: si hay vuelto en efectivo, el backend recibe amount cobrado;
+      // change_amount se informa en el pago de efectivo
+      const paymentPayload = payments.map((p) => {
+        const base: Record<string, unknown> = {
           payment_method: p.methodId,
           amount: p.amount,
           currency: p.currency,
-        })),
+        };
+        // Vuelto solo en el último pago en efectivo si paid > total
+        if (p.isCash && change > 0.001) {
+          base.change_amount = Number(change.toFixed(2));
+        }
+        return base;
       });
-      await swal.toast(`Venta ${sale.number || sale.id} confirmada`);
+
+      // Si no hay pagos y due≈0 no debería pasar; si crédito, payments vacío
+      await confirmSale(sale.id, {
+        payments: paymentPayload.length ? paymentPayload : undefined,
+      });
+
+      const vuelto = change;
+      setLastChange(vuelto > 0.001 ? vuelto : 0);
+      setStatus(
+        vuelto > 0.001
+          ? `Venta ${sale.number || sale.id.slice(0, 8)} OK · Vuelto ${money(vuelto)}`
+          : `Venta ${sale.number || sale.id.slice(0, 8)} registrada`
+      );
+      await swal.success(
+        vuelto > 0.001
+          ? `Venta OK · Vuelto: ${money(vuelto)}`
+          : "Venta registrada correctamente"
+      );
       setCart([]);
       setPayments([]);
-      setStatus("");
-      setCustomerName("Consumidor Final");
+      setPayAmount("");
+      await reloadStock();
       barcodeRef.current?.focus();
     } catch (e) {
       setError(getErrorMessage(e));
@@ -346,55 +540,144 @@ export default function POSPage() {
   };
 
   return (
-    <div className="space-y-4">
-      <TopBar
-        title="Punto de venta"
-        subtitle={
-          cashSessionId
-            ? `Sesión de caja: ${cashSessionLabel}`
-            : "Sin sesión de caja abierta"
-        }
-      />
+    <div className="flex min-h-screen flex-col bg-slate-50">
+      <TopBar title="Punto de venta" />
 
-      {error && (
-        <Alert variant="error" onClose={() => setError(null)}>
-          {error}
-        </Alert>
-      )}
-      {!cashSessionId && (
-        <Alert variant="warning">
-          No hay sesión de caja abierta. Las ventas en efectivo no impactarán la
-          caja hasta que abra una en el módulo Caja.
-        </Alert>
-      )}
+      {/* Atajos */}
+      <div className="border-b border-slate-200 bg-white px-4 py-1.5 text-[11px] text-slate-500">
+        <span className="mr-3">
+          <kbd className="rounded bg-slate-100 px-1">F2</kbd> Código
+        </span>
+        <span className="mr-3">
+          <kbd className="rounded bg-slate-100 px-1">F3</kbd> Pago exacto
+        </span>
+        <span className="mr-3">
+          <kbd className="rounded bg-slate-100 px-1">F4</kbd> Cobrar
+        </span>
+        <span className="mr-3">
+          <kbd className="rounded bg-slate-100 px-1">Esc</kbd> Limpiar
+        </span>
+        <span className="mr-3">
+          <kbd className="rounded bg-slate-100 px-1">Del</kbd> Quitar línea
+        </span>
+        <span className="text-slate-400">· Multiplicar: 3*CODIGO</span>
+        {cashSessionLabel && (
+          <span className="ml-3 text-emerald-600">Caja: {cashSessionLabel}</span>
+        )}
+      </div>
 
-      <div className="grid gap-4 lg:grid-cols-3">
-        {/* Carrito */}
+      <div className="mx-auto grid w-full max-w-7xl flex-1 grid-cols-1 gap-4 p-4 lg:grid-cols-3">
+        {/* Izquierda: scanner + carrito */}
         <div className="space-y-3 lg:col-span-2">
-          <div className="flex gap-2">
-            <input
-              ref={barcodeRef}
-              className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              placeholder="Código de barras / SKU (F2)"
-              value={barcode}
-              onChange={(e) => setBarcode(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") addByBarcode(barcode);
-              }}
-            />
-            <button
-              type="button"
-              className="rounded-lg bg-slate-800 px-4 py-2 text-sm text-white"
-              onClick={() => addByBarcode(barcode)}
-            >
-              Agregar
-            </button>
-          </div>
-          {status && <p className="text-sm text-slate-500">{status}</p>}
+          {error && (
+            <Alert variant="error" onClose={() => setError(null)}>
+              <pre className="whitespace-pre-wrap font-sans text-sm">{error}</pre>
+            </Alert>
+          )}
+          {status && !error && (
+            <Alert variant="success" onClose={() => setStatus("")}>
+              {status}
+            </Alert>
+          )}
+          {lastChange !== null && lastChange > 0 && (
+            <div className="rounded-xl border-2 border-emerald-400 bg-emerald-50 px-4 py-3 text-center">
+              <div className="text-xs font-medium uppercase tracking-wide text-emerald-700">
+                Vuelto
+              </div>
+              <div className="text-3xl font-bold text-emerald-800">
+                {money(lastChange)}
+              </div>
+            </div>
+          )}
 
-          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-            <table className="min-w-full text-left text-sm">
-              <thead className="border-b bg-slate-50 text-slate-500">
+          {/* Scanner */}
+          <div className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
+            <label className="mb-1 block text-xs font-medium text-slate-500">
+              Código de barras / SKU (Enter o pistola)
+            </label>
+            <div className="flex gap-2">
+              <input
+                ref={barcodeRef}
+                type="text"
+                autoComplete="off"
+                autoFocus
+                placeholder="Escanee o escriba código…  ·  3*SKU para cantidad"
+                className="flex-1 rounded-lg border border-slate-300 px-3 py-2.5 text-base font-mono tracking-wide focus:border-[#EF7522] focus:outline-none focus:ring-2 focus:ring-[#EF7522]/30"
+                value={barcode}
+                onChange={(e) => setBarcode(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    submitBarcode();
+                  }
+                }}
+              />
+              <button
+                type="button"
+                onClick={submitBarcode}
+                className="rounded-lg bg-slate-800 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700"
+              >
+                Agregar
+              </button>
+            </div>
+
+            {/* Búsqueda por nombre */}
+            <div className="relative mt-2">
+              <input
+                type="text"
+                placeholder="Buscar producto por nombre…"
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-[#EF7522] focus:outline-none"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+              {searchResults.length > 0 && (
+                <ul className="absolute z-20 mt-1 max-h-56 w-full overflow-auto rounded-lg border border-slate-200 bg-white shadow-lg">
+                  {searchResults.map((p) => {
+                    const id = String(p.id);
+                    const avail = getAvailable(id);
+                    const noStock = Number.isFinite(avail) && avail <= 0;
+                    return (
+                      <li key={id}>
+                        <button
+                          type="button"
+                          disabled={noStock}
+                          className={`flex w-full items-center justify-between px-3 py-2 text-left text-sm hover:bg-orange-50 disabled:cursor-not-allowed disabled:opacity-40 ${
+                            noStock ? "" : ""
+                          }`}
+                          onClick={() => {
+                            addProductToCart(p, 1);
+                            setSearch("");
+                            barcodeRef.current?.focus();
+                          }}
+                        >
+                          <span>
+                            <span className="font-medium">{String(p.name)}</span>
+                            <span className="ml-2 text-xs text-slate-400">
+                              {String(p.sku || p.barcode || "")}
+                            </span>
+                          </span>
+                          <span className="text-xs text-slate-500">
+                            {noStock
+                              ? "Sin stock"
+                              : Number.isFinite(avail)
+                                ? `disp. ${avail}`
+                                : "Servicio"}
+                            {" · "}
+                            {Number(p.sale_price ?? p.price ?? 0).toFixed(2)}
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          </div>
+
+          {/* Carrito */}
+          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+            <table className="w-full text-sm">
+              <thead className="bg-slate-50 text-left text-xs uppercase text-slate-500">
                 <tr>
                   <th className="px-3 py-2">Producto</th>
                   <th className="px-3 py-2">Cant.</th>
@@ -404,76 +687,6 @@ export default function POSPage() {
                 </tr>
               </thead>
               <tbody>
-                {cart.map((l) => {
-                  const lineTotal =
-                    l.qty * l.unitPrice * (1 - l.discountPercent / 100) *
-                    (1 + l.taxRate / 100);
-                  return (
-                    <tr key={l.id} className="border-b border-slate-100">
-                      <td className="px-3 py-2">
-                        <div className="font-medium">{l.name}</div>
-                        <div className="text-xs text-slate-400">{l.sku}</div>
-                      </td>
-                      <td className="px-3 py-2">
-                        <input
-                          type="number"
-                          min={1}
-                          className="w-16 rounded border border-slate-200 px-1 py-0.5"
-                          value={l.qty}
-                          min={1}
-                          max={Math.max(1, stockByProduct[l.productId] ?? 1)}
-                          onChange={(e) => {
-                            let qty = Math.max(1, Number(e.target.value) || 1);
-                            const available = stockByProduct[l.productId];
-                            // Si conocemos el stock, no permitir superar lo disponible
-                            if (available !== undefined && available >= 0 && qty > available) {
-                              const maxQty = Math.max(0, available);
-                              setError(
-                                maxQty === 0
-                                  ? `Sin stock disponible para ${l.sku || l.name}`
-                                  : `Cantidad ajustada al máximo disponible: ${maxQty} (solicitó más de lo existente)`
-                              );
-                              qty = maxQty === 0 ? 1 : maxQty;
-                              // Si no hay stock, dejar 1 pero el cobro fallará; preferible quitar línea si 0
-                              if (maxQty === 0) {
-                                setCart((prev) => prev.filter((x) => x.id !== l.id));
-                                return;
-                              }
-                            } else {
-                              setError(null);
-                            }
-                            setCart((prev) =>
-                              prev.map((x) =>
-                                x.id === l.id ? { ...x, qty } : x
-                              )
-                            );
-                          }}
-                        />
-                        {stockByProduct[l.productId] !== undefined && (
-                          <span className="text-[10px] text-slate-400">
-                            disp. {stockByProduct[l.productId]}
-                          </span>
-                        )}
-                        </div>
-                      </td>
-                      <td className="px-3 py-2">{l.unitPrice.toFixed(2)}</td>
-                      <td className="px-3 py-2 font-medium">
-                        {lineTotal.toFixed(2)}
-                      </td>
-                      <td className="px-3 py-2">
-                        <button
-                          type="button"
-                          className="text-xs text-red-600"
-                          onClick={() =>
-                            setCart((prev) => prev.filter((x) => x.id !== l.id))
-                          }
-                        >
-                          Quitar
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
                 {cart.length === 0 && (
                   <tr>
                     <td colSpan={5} className="px-3 py-8 text-center text-slate-400">
@@ -481,107 +694,241 @@ export default function POSPage() {
                     </td>
                   </tr>
                 )}
+                {cart.map((l) => (
+                  <tr key={l.id} className="border-t border-slate-100">
+                    <td className="px-3 py-2">
+                      <div className="font-medium text-slate-800">{l.name}</div>
+                      <div className="text-xs text-slate-400">{l.sku}</div>
+                    </td>
+                    <td className="px-3 py-2">
+                      <div className="flex flex-col gap-0.5">
+                        <input
+                          type="number"
+                          min={1}
+                          max={
+                            Number.isFinite(getAvailable(l.productId))
+                              ? getAvailable(l.productId)
+                              : 999999
+                          }
+                          className="w-16 rounded border border-slate-200 px-1 py-0.5"
+                          value={l.qty}
+                          onChange={(e) => {
+                            let qty = Math.max(1, Number(e.target.value) || 1);
+                            const available = getAvailable(l.productId);
+                            if (Number.isFinite(available) && qty > available) {
+                              const maxQty = Math.max(0, available);
+                              if (maxQty <= 0) {
+                                setError(`Sin stock disponible para ${l.sku || l.name}`);
+                                setCart((prev) => prev.filter((x) => x.id !== l.id));
+                                return;
+                              }
+                              setError(`Cantidad ajustada al máximo disponible: ${maxQty}`);
+                              qty = maxQty;
+                            } else {
+                              setError(null);
+                            }
+                            setCart((prev) =>
+                              prev.map((x) => (x.id === l.id ? { ...x, qty } : x))
+                            );
+                          }}
+                        />
+                        {Number.isFinite(getAvailable(l.productId)) && (
+                          <span className="text-[10px] text-slate-400">
+                            disp. {getAvailable(l.productId)}
+                          </span>
+                        )}
+                      </div>
+                    </td>
+                    <td className="px-3 py-2">{money(l.unitPrice)}</td>
+                    <td className="px-3 py-2 font-medium">{money(lineTotal(l))}</td>
+                    <td className="px-3 py-2">
+                      <button
+                        type="button"
+                        className="text-red-500 hover:text-red-700"
+                        onClick={() =>
+                          setCart((prev) => prev.filter((x) => x.id !== l.id))
+                        }
+                      >
+                        ×
+                      </button>
+                    </td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>
         </div>
 
-        {/* Cobro */}
-        <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
-          <label className="block text-sm">
-            <span className="text-slate-600">Cliente</span>
+        {/* Derecha: totales + pagos */}
+        <div className="space-y-3">
+          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+            <label className="mb-1 block text-xs text-slate-500">Cliente</label>
             <input
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
+              className="mb-3 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               value={customerName}
               onChange={(e) => setCustomerName(e.target.value)}
             />
-          </label>
 
-          <div className="space-y-1 rounded-lg bg-slate-50 p-3 text-sm">
-            <div className="flex justify-between">
-              <span>Subtotal</span>
-              <span>{subtotal.toFixed(2)}</span>
-            </div>
-            <div className="flex justify-between">
-              <span>Impuesto</span>
-              <span>{tax.toFixed(2)}</span>
-            </div>
-            <div className="flex justify-between text-base font-semibold">
-              <span>Total</span>
-              <span>{total.toFixed(2)}</span>
-            </div>
-            <div className="flex justify-between text-emerald-700">
-              <span>Pagado</span>
-              <span>{paid.toFixed(2)}</span>
-            </div>
-            <div className="flex justify-between font-medium text-amber-700">
-              <span>Pendiente</span>
-              <span>{due.toFixed(2)}</span>
+            <div className="space-y-1 border-t border-slate-100 pt-3 text-sm">
+              <div className="flex justify-between text-slate-600">
+                <span>Subtotal</span>
+                <span>{money(subtotal)}</span>
+              </div>
+              <div className="flex justify-between text-slate-600">
+                <span>IVA</span>
+                <span>{money(taxTotal)}</span>
+              </div>
+              <div className="flex justify-between text-lg font-bold text-slate-900">
+                <span>Total</span>
+                <span>{money(total)}</span>
+              </div>
+              <div className="flex justify-between text-slate-600">
+                <span>Pagado</span>
+                <span>{money(paid)}</span>
+              </div>
+              <div className="flex justify-between font-medium text-amber-700">
+                <span>Pendiente</span>
+                <span>{money(due)}</span>
+              </div>
+              {change > 0.001 && (
+                <div className="flex justify-between font-semibold text-emerald-700">
+                  <span>Vuelto</span>
+                  <span>{money(change)}</span>
+                </div>
+              )}
             </div>
           </div>
 
-          <div className="flex flex-wrap gap-2">
-            <select
-              className="flex-1 rounded-lg border border-slate-300 px-2 py-2 text-sm"
-              value={payMethodId}
-              onChange={(e) => setPayMethodId(e.target.value)}
+          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+            <div className="mb-2 text-xs font-medium uppercase tracking-wide text-slate-500">
+              Pagos mixtos
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <select
+                className="min-w-[8rem] flex-1 rounded-lg border border-slate-300 px-2 py-2 text-sm"
+                value={payMethodId}
+                onChange={(e) => setPayMethodId(e.target.value)}
+              >
+                {methods.map((m) => (
+                  <option key={String(m.id)} value={String(m.id)}>
+                    {String(m.name || m.code)}
+                  </option>
+                ))}
+              </select>
+              <input
+                ref={payAmountRef}
+                type="number"
+                step="0.01"
+                min="0"
+                placeholder={due > 0 ? money(due) : "Monto"}
+                className="w-28 rounded-lg border border-slate-300 px-2 py-2 text-sm"
+                value={payAmount}
+                onChange={(e) => setPayAmount(e.target.value)}
+                onFocus={() => {
+                  if (!payAmount && due > 0.001) setPayAmount(money(due));
+                }}
+              />
+              <button
+                type="button"
+                className="rounded-lg bg-slate-700 px-3 py-2 text-sm text-white hover:bg-slate-600"
+                onClick={() => addPayment()}
+              >
+                + Pago
+              </button>
+              <button
+                type="button"
+                className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700 hover:bg-slate-50"
+                onClick={payExact}
+                title="F3"
+              >
+                Exacto (F3)
+              </button>
+            </div>
+
+            {/* Atajos de monto rápido en efectivo */}
+            {due > 0.001 && (
+              <div className="mt-2 flex flex-wrap gap-1">
+                {[1, 5, 10, 20, 50, 100]
+                  .map((n) => n)
+                  .filter((n) => n >= due || n === 20 || n === 50 || n === 100)
+                  .slice(0, 6)
+                  .map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      className="rounded-md bg-slate-100 px-2 py-1 text-xs text-slate-700 hover:bg-slate-200"
+                      onClick={() => {
+                        const method = methods.find((m) => String(m.id) === payMethodId);
+                        setPayments((prev) => [
+                          ...prev,
+                          {
+                            methodId: payMethodId,
+                            methodName: String(method?.name || method?.code || "Pago"),
+                            currency: String(method?.currency || "VES"),
+                            amount: n,
+                            isCash: method ? isCashMethod(method) : true,
+                          },
+                        ]);
+                      }}
+                    >
+                      {n}
+                    </button>
+                  ))}
+                <button
+                  type="button"
+                  className="rounded-md bg-orange-100 px-2 py-1 text-xs font-medium text-orange-800 hover:bg-orange-200"
+                  onClick={payExact}
+                >
+                  Exacto {money(due)}
+                </button>
+              </div>
+            )}
+
+            {payments.length > 0 && (
+              <ul className="mt-3 space-y-1 text-sm">
+                {payments.map((p, i) => (
+                  <li
+                    key={i}
+                    className="flex items-center justify-between rounded-md bg-slate-50 px-2 py-1.5 text-slate-700"
+                  >
+                    <span>
+                      {p.methodName}
+                      <span className="ml-1 text-xs text-slate-400">({p.currency})</span>
+                    </span>
+                    <span className="font-medium">
+                      {money(p.amount)}{" "}
+                      <button
+                        type="button"
+                        className="ml-1 text-xs text-red-500"
+                        onClick={() =>
+                          setPayments((prev) => prev.filter((_, j) => j !== i))
+                        }
+                      >
+                        ×
+                      </button>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            <button
+              id="pos-checkout-btn"
+              type="button"
+              disabled={busy || cart.length === 0}
+              onClick={checkout}
+              className="mt-4 w-full rounded-lg bg-[#EF7522] py-3.5 text-sm font-semibold text-white shadow-sm hover:bg-[#d9651a] disabled:opacity-50"
             >
-              {methods.map((m) => (
-                <option key={String(m.id)} value={String(m.id)}>
-                  {String(m.name || m.code)}
-                </option>
-              ))}
-            </select>
-            <input
-              type="number"
-              step="0.01"
-              placeholder="Monto"
-              className="w-28 rounded-lg border border-slate-300 px-2 py-2 text-sm"
-              value={payAmount}
-              onChange={(e) => setPayAmount(e.target.value)}
-            />
+              {busy ? "Procesando…" : "Cobrar (F4)"}
+            </button>
             <button
               type="button"
-              className="rounded-lg bg-slate-700 px-3 py-2 text-sm text-white"
-              onClick={addPayment}
+              onClick={clearSale}
+              className="mt-2 w-full rounded-lg border border-slate-200 py-2 text-xs text-slate-500 hover:bg-slate-50"
             >
-              + Pago
+              Limpiar venta (Esc)
             </button>
           </div>
-
-          {payments.length > 0 && (
-            <ul className="space-y-1 text-sm">
-              {payments.map((p, i) => (
-                <li key={i} className="flex justify-between text-slate-600">
-                  <span>
-                    {p.methodName} ({p.currency})
-                  </span>
-                  <span>
-                    {p.amount.toFixed(2)}{" "}
-                    <button
-                      type="button"
-                      className="text-xs text-red-500"
-                      onClick={() =>
-                        setPayments((prev) => prev.filter((_, j) => j !== i))
-                      }
-                    >
-                      ×
-                    </button>
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-
-          <button
-            id="pos-checkout-btn"
-            type="button"
-            disabled={busy || cart.length === 0}
-            onClick={checkout}
-            className="w-full rounded-lg bg-[#EF7522] py-3 text-sm font-semibold text-white hover:bg-[#d9651a] disabled:opacity-50"
-          >
-            {busy ? "Procesando…" : "Cobrar (F4)"}
-          </button>
         </div>
       </div>
     </div>

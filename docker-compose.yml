@@ -57,11 +57,18 @@ services:
         condition: service_healthy
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/api/v1/health/"]
+      # python evita dependencia de curl si la imagen no lo tiene en runtime
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/', timeout=4)",
+        ]
       interval: 10s
-      timeout: 5s
-      retries: 18
-      start_period: 90s
+      timeout: 8s
+      retries: 30
+      start_period: 120s
 
   celery_worker:
     build:

@@ -19,3 +19,4 @@ django-celery-results>=2.5
 pytest>=8.0
 pytest-django>=4.8
 factory-boy>=3.3
+sentry-sdk[django,celery]>=2.0

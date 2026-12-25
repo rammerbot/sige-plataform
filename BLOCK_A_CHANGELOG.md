@@ -391,3 +391,72 @@ Caja CAJA-01 abierta, tasas USD/VES, series TICKET/FACT
 - Si stock = 0 → se quita la línea del carrito
 - Hint "disp. N" bajo la cantidad
 - Escaneo barcode no supera disponible
+
+---
+
+## Bloque A punto 9 – POS usable en producción
+
+### Funciones
+- Pistola / teclado: Enter confirma código
+- Multiplicador `3*SKU` o `3xCODIGO`
+- Búsqueda por nombre con stock visible (bloquea sin stock)
+- Atajos: F2 código, F3 pago exacto, F4 cobrar, Esc limpiar, Del quitar línea
+- Pagos mixtos + botones de monto rápido + "Exacto"
+- Vuelto en vivo (paid − total) y banner post-venta
+- change_amount en pago efectivo al confirmar
+- Stock duro: sin balance = 0; no agrega sin stock
+- Recarga stock tras cada venta
+
+---
+
+## Bloque A punto 10 – Backup + restore + monitoreo
+
+### Backup / restore
+- `scripts/backup_all.sh` – dump gzip + manifest + verify + retención
+- `scripts/restore_db.sh` – restore interactivo / `--yes`
+- Django: `backup_db`, `restore_db`, `backup_verify`
+- `postgresql-client` en imagen backend
+
+### Monitoreo
+- `sentry-sdk[django,celery]` + init si `SENTRY_DSN`
+- Health `GET /api/v1/health/?deep=1` (DB ping)
+- Doc: `docs/BACKUP_RESTORE_MONITORING.md`
+
+---
+
+## Bloque A punto 11 – Lotes, series, FEFO y trazabilidad
+
+### Motor
+- `LotSerialService.allocate_fefo` – First Expired First Out
+- Entradas (`_move_in`) actualizan cantidad de lote + registran series
+- Salidas (`_move_out`) consumen FEFO automáticamente si `product.track_lots`
+- Series: registro, consumo explícito o auto, estados in_stock/sold
+
+### API
+- `GET /inventory/lots/fefo_preview/?product=&warehouse=&quantity=`
+- `GET /inventory/lots/{id}/trace/` – kardex + series del lote
+- `GET /inventory/serials/trace/?serial=` – trazabilidad de serie
+- Filtros `expiring_days`, `expired` en lots
+
+### Seed
+- `PROD-OK` con `track_lots=True` y lotes LOTE-A (30d) / LOTE-B (90d)
+
+---
+
+## Bloque A punto 12 – Inventarios físicos con aprobación y ajustes
+
+### Flujo
+open → counting → review → approved | cancelled
+
+### Mejoras
+- Una sola sesión abierta por almacén
+- Validación de estados en cada transición
+- `record_count` / `record_lines` (bulk)
+- `submit` exige todas las líneas contadas (configurable)
+- `approve` genera:
+  - sobrantes → documento TYPE_COUNT (entrada, costo promedio)
+  - faltantes → documento TYPE_DAMAGE (salida)
+- Idempotente si ya approved
+- `cancel` bloqueado si approved
+- `GET .../summary/` métricas de conteo
+- Viewsets duplicados eliminados en inventory/views.py

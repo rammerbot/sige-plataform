@@ -430,11 +430,24 @@ class Command(BaseCommand):
 
         Currency.objects.get_or_create(code="VES", defaults={"name": "Bolívar", "symbol": "Bs"})
         Currency.objects.get_or_create(code="USD", defaults={"name": "Dólar", "symbol": "$"})
-        ExchangeRate.objects.get_or_create(
-            company=company, base_currency="USD", quote_currency="VES",
+        # Puede haber varias tasas el mismo día (seed_block_a / corridas previas)
+        rate_qs = ExchangeRate.objects.filter(
+            company=company,
+            base_currency="USD",
+            quote_currency="VES",
             effective_date=dj_timezone.localdate(),
-            defaults={"tenant": tenant, "rate": Decimal("36.50"), "source": "manual"},
+            is_active=True,
         )
+        if not rate_qs.exists():
+            ExchangeRate.objects.create(
+                company=company,
+                tenant=tenant,
+                base_currency="USD",
+                quote_currency="VES",
+                effective_date=dj_timezone.localdate(),
+                rate=Decimal("36.50"),
+                source="manual",
+            )
         CashRegister.objects.get_or_create(
             company=company, code="CAJA-1",
             defaults={"tenant": tenant, "name": "Caja principal", "branch": branch, "currency": "VES"},

@@ -215,8 +215,9 @@ BRAND_FAMILY = "RammerBot"
 # Secrets: SECRET_KEY y POSTGRES_PASSWORD DEBEN venir de entorno en producción.
 # Nunca commitear valores reales.
 SIGE_REQUIRE_SECURE_SECRETS = os.environ.get("SIGE_REQUIRE_SECURE_SECRETS", "false").lower() in ("1", "true", "yes")
-if SIGE_REQUIRE_SECURE_SECRETS:
-    if not os.environ.get("SECRET_KEY") or SECRET_KEY.startswith("dev-"):
+# Solo en producción / cuando se exige explícitamente (no tumbar desarrollo local)
+if SIGE_REQUIRE_SECURE_SECRETS and not DEBUG:
+    if not os.environ.get("SECRET_KEY") or str(SECRET_KEY).startswith("dev-") or SECRET_KEY == "change-me-in-production-use-long-random-string":
         raise RuntimeError("SECRET_KEY inseguro o ausente. Configure un secret de producción.")
     if os.environ.get("POSTGRES_PASSWORD", "sige_secure_password") in ("sige_secure_password", "postgres", "password"):
         raise RuntimeError("POSTGRES_PASSWORD por defecto no permitido en modo seguro.")
@@ -226,9 +227,32 @@ SIGE_ENABLE_RLS = os.environ.get("SIGE_ENABLE_RLS", "false").lower() in ("1", "t
 
 # Headers adicionales (además de SecurityHeadersMiddleware)
 SECURE_CONTENT_TYPE_NOSNIFF = True
-SECURE_BROWSER_XSS_FILTER = True  # legacy browsers
 X_FRAME_OPTIONS = "DENY"
 SESSION_COOKIE_HTTPONLY = True
 CSRF_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = "Lax"
 CSRF_COOKIE_SAMESITE = "Lax"
+
+
+# ---------------------------------------------------------------------------
+# Monitoreo Sentry (opcional – activar con SENTRY_DSN)
+# ---------------------------------------------------------------------------
+SENTRY_DSN = os.environ.get("SENTRY_DSN", "").strip()
+SENTRY_ENVIRONMENT = os.environ.get("SENTRY_ENVIRONMENT", "development")
+SENTRY_TRACES_SAMPLE_RATE = float(os.environ.get("SENTRY_TRACES_SAMPLE_RATE", "0.1"))
+if SENTRY_DSN:
+    import sentry_sdk
+    from sentry_sdk.integrations.django import DjangoIntegration
+    from sentry_sdk.integrations.celery import CeleryIntegration
+
+    sentry_sdk.init(
+        dsn=SENTRY_DSN,
+        integrations=[
+            DjangoIntegration(transaction_style="url"),
+            CeleryIntegration(),
+        ],
+        environment=SENTRY_ENVIRONMENT,
+        traces_sample_rate=SENTRY_TRACES_SAMPLE_RATE,
+        send_default_pii=False,
+        release=os.environ.get("SENTRY_RELEASE", "sige@0.22.10"),
+    )

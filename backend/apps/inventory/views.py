@@ -5,6 +5,7 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.exceptions import ValidationError
 
+from apps.inventory.services import LotSerialService
 from apps.inventory.models import (
     StockBalance, StockDocument, StockDocumentLine, StockMovement,
     StockTransfer, StockTransferLine, StockAlert,
@@ -191,64 +192,194 @@ class StockCountViewSet(CompanyScopedMixin, viewsets.ModelViewSet):
 
     @action(detail=True, methods=["post"])
     def submit(self, request, pk=None):
-        session = PhysicalCountService.submit_for_review(self.get_object())
+        require_all = str(request.data.get("require_all_counted", "true")).lower() not in ("0", "false", "no")
+        session = PhysicalCountService.submit_for_review(
+            self.get_object(), require_all_counted=require_all
+        )
         return Response(StockCountSerializer(session).data)
 
     @action(detail=True, methods=["post"])
     def approve(self, request, pk=None):
-        session = PhysicalCountService.approve_and_adjust(self.get_object(), user=request.user)
+        refresh = str(request.data.get("refresh_system_qty", "")).lower() in ("1", "true", "yes")
+        session = PhysicalCountService.approve_and_adjust(
+            self.get_object(), user=request.user, refresh_system_qty=refresh
+        )
         return Response(StockCountSerializer(session).data)
+
+    @action(detail=True, methods=["post"], url_path="record-lines")
+    def record_lines(self, request, pk=None):
+        session = self.get_object()
+        items = request.data.get("lines") or request.data.get("items") or []
+        if not isinstance(items, list) or not items:
+            raise ValidationError({"lines": "Lista de {line_id|product_id, counted_quantity} requerida"})
+        PhysicalCountService.record_counts_bulk(session, items)
+        session.refresh_from_db()
+        return Response(StockCountSerializer(session).data)
+
+    @action(detail=True, methods=["post"])
+    def cancel(self, request, pk=None):
+        session = PhysicalCountService.cancel(
+            self.get_object(),
+            user=request.user,
+            reason=request.data.get("reason", ""),
+        )
+        return Response(StockCountSerializer(session).data)
+
+    @action(detail=True, methods=["get"])
+    def summary(self, request, pk=None):
+        session = self.get_object()
+        lines = list(session.lines.all())
+        total = len(lines)
+        counted = sum(1 for l in lines if l.counted_quantity is not None)
+        surpluses = sum(
+            1
+            for l in lines
+            if l.difference is not None and l.difference > 0
+        )
+        shortages = sum(
+            1
+            for l in lines
+            if l.difference is not None and l.difference < 0
+        )
+        from decimal import Decimal
+        net = sum((l.difference or Decimal("0")) for l in lines)
+        return Response({
+            "number": session.number,
+            "status": session.status,
+            "lines_total": total,
+            "lines_counted": counted,
+            "lines_pending": total - counted,
+            "lines_surplus": surpluses,
+            "lines_shortage": shortages,
+            "net_difference": str(net),
+        })
 
 
 class ProductLotViewSet(CompanyScopedMixin, viewsets.ModelViewSet):
     serializer_class = ProductLotSerializer
     filterset_fields = ["product", "warehouse"]
+    search_fields = ["lot_number", "product__sku", "supplier_ref"]
+    ordering_fields = ["expires_at", "lot_number", "quantity", "created_at"]
 
     def get_queryset(self):
-        return self.get_company_queryset(ProductLot.objects.select_related("product", "warehouse"))
+        qs = ProductLot.objects.select_related("product", "warehouse", "variant")
+        expiring = self.request.query_params.get("expiring_days")
+        if expiring is not None:
+            from datetime import date, timedelta
+            try:
+                days = int(expiring)
+                today = date.today()
+                qs = qs.filter(
+                    expires_at__isnull=False,
+                    expires_at__gte=today,
+                    expires_at__lte=today + timedelta(days=days),
+                    quantity__gt=0,
+                )
+            except ValueError:
+                pass
+        expired = self.request.query_params.get("expired")
+        if expired in ("1", "true", "yes"):
+            from datetime import date
+            qs = qs.filter(expires_at__lt=date.today(), quantity__gt=0)
+        return self.get_company_queryset(qs)
 
     def perform_create(self, serializer):
         company = getattr(self.request, "company", None)
         if not company:
             raise ValidationError({"company": "Se requiere X-Company-ID."})
         serializer.save(company=company, tenant=company.tenant)
+
+    @action(detail=False, methods=["get"])
+    def fefo_preview(self, request):
+        """Preview de consumo FEFO sin side-effects."""
+        company = getattr(request, "company", None)
+        if not company:
+            raise ValidationError({"company": "Se requiere X-Company-ID."})
+        product_id = request.query_params.get("product")
+        warehouse_id = request.query_params.get("warehouse")
+        qty = request.query_params.get("quantity", "1")
+        if not product_id:
+            raise ValidationError({"product": "Requerido"})
+        from decimal import Decimal
+        from django.db import transaction
+        from apps.catalog.models import Product
+        from apps.warehouses.models import Warehouse
+
+        try:
+            product = Product.objects.get(pk=product_id, company=company)
+        except Product.DoesNotExist:
+            raise ValidationError({"product": "No encontrado"})
+        warehouse = None
+        if warehouse_id:
+            warehouse = Warehouse.objects.filter(pk=warehouse_id, company=company).first()
+
+        with transaction.atomic():
+            allocs = LotSerialService.allocate_fefo(
+                company=company,
+                warehouse=warehouse,
+                product=product,
+                variant=None,
+                quantity=Decimal(str(qty)),
+            )
+            data = []
+            for lot, q, _ in allocs:
+                data.append({
+                    "lot_id": str(lot.id) if lot else None,
+                    "lot_number": lot.lot_number if lot else None,
+                    "expires_at": lot.expires_at.isoformat() if lot and lot.expires_at else None,
+                    "available": str(lot.quantity) if lot else None,
+                    "allocate": str(q),
+                })
+            transaction.set_rollback(True)
+        return Response({"product": str(product.id), "quantity": qty, "allocations": data})
+
+    @action(detail=True, methods=["get"])
+    def trace(self, request, pk=None):
+        lot = self.get_object()
+        result = LotSerialService.trace_lot(lot)
+        return Response({
+            "lot": ProductLotSerializer(result["lot"]).data,
+            "movements": StockMovementSerializer(result["movements"], many=True).data,
+            "serials": SerialNumberSerializer(result["serials"], many=True).data,
+        })
 
 
 class SerialNumberViewSet(CompanyScopedMixin, viewsets.ModelViewSet):
     serializer_class = SerialNumberSerializer
-    filterset_fields = ["product", "warehouse", "status"]
+    filterset_fields = ["product", "warehouse", "status", "lot"]
+    search_fields = ["serial", "product__sku"]
 
     def get_queryset(self):
-        return self.get_company_queryset(SerialNumber.objects.select_related("product", "warehouse"))
+        return self.get_company_queryset(
+            SerialNumber.objects.select_related("product", "warehouse", "lot")
+        )
 
     def perform_create(self, serializer):
         company = getattr(self.request, "company", None)
         if not company:
             raise ValidationError({"company": "Se requiere X-Company-ID."})
-        serializer.save(company=company, tenant=company.tenant)
+        serializer.save(
+            company=company,
+            tenant=company.tenant,
+            status=serializer.validated_data.get("status") or SerialNumber.STATUS_IN_STOCK,
+        )
 
-
-class StockAlertViewSet(CompanyScopedMixin, viewsets.ReadOnlyModelViewSet):
-    serializer_class = StockAlertSerializer
-    filterset_fields = ["alert_type", "is_resolved", "warehouse"]
-
-    def get_queryset(self):
-        qs = StockAlert.objects.select_related("product", "warehouse")
-        resolved = self.request.query_params.get("is_resolved")
-        if resolved is not None:
-            val = str(resolved).lower() in ("1", "true", "yes")
-            qs = qs.filter(is_resolved=val)
-        return self.get_company_queryset(qs)
-
-    @action(detail=False, methods=["post"])
-    def refresh(self, request):
+    @action(detail=False, methods=["get"])
+    def trace(self, request):
+        """GET /inventory/serials/trace/?serial=XXX&product=optional"""
         company = getattr(request, "company", None)
         if not company:
             raise ValidationError({"company": "Se requiere X-Company-ID."})
-        created = AlertService.refresh_for_company(company)
-        return Response({"created": len(created)})
-
-    @action(detail=True, methods=["post"])
-    def resolve(self, request, pk=None):
-        alert = AlertService.resolve(self.get_object())
-        return Response(StockAlertSerializer(alert).data)
+        serial = request.query_params.get("serial")
+        if not serial:
+            raise ValidationError({"serial": "Requerido"})
+        product = None
+        product_id = request.query_params.get("product")
+        if product_id:
+            from apps.catalog.models import Product
+            product = Product.objects.filter(pk=product_id, company=company).first()
+        result = LotSerialService.trace_serial(company, serial, product=product)
+        return Response({
+            "serial": SerialNumberSerializer(result["serial"]).data,
+            "movements": StockMovementSerializer(result["movements"], many=True).data,
+        })

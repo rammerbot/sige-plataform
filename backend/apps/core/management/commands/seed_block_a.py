@@ -260,6 +260,41 @@ class Command(BaseCommand):
                 },
             )
 
+
+        # Lotes FEFO de demostración sobre PROD-OK
+        from apps.inventory.models import ProductLot
+        prod_ok = products.get("PROD-OK")
+        if prod_ok:
+            prod_ok.track_lots = True
+            prod_ok.save(update_fields=["track_lots"])
+            # Reparte el stock en 2 lotes
+            bal = StockBalance.objects.filter(
+                company=company, warehouse=warehouse, product=prod_ok
+            ).first()
+            total = Decimal(str(bal.quantity_on_hand if bal else 50))
+            q1 = (total // 2) if total else Decimal("0")
+            q2 = total - q1
+            ProductLot.objects.update_or_create(
+                company=company, product=prod_ok, lot_number="LOTE-A",
+                defaults={
+                    "tenant": tenant,
+                    "warehouse": warehouse,
+                    "expires_at": date.today() + timedelta(days=30),
+                    "quantity": q1,
+                    "supplier_ref": "SEED",
+                },
+            )
+            ProductLot.objects.update_or_create(
+                company=company, product=prod_ok, lot_number="LOTE-B",
+                defaults={
+                    "tenant": tenant,
+                    "warehouse": warehouse,
+                    "expires_at": date.today() + timedelta(days=90),
+                    "quantity": q2,
+                    "supplier_ref": "SEED",
+                },
+            )
+
         self.stdout.write(self.style.SUCCESS(
             f"Seed Block A OK — empresa={company.code} "
             f"productos={list(products.keys())} "

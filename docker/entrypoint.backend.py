@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Entrypoint SIGE: espera Postgres, makemigrations + migrate con candado, arranca comando."""
+"""Entrypoint SIGE: espera Postgres, migrate con candado, arranca comando."""
 import os
 import socket
 import subprocess
@@ -9,13 +9,15 @@ import time
 
 def wait_for_postgres(host: str, port: int, attempts: int = 90) -> None:
     print(f"==> Esperando Postgres en {host}:{port}...", flush=True)
-    for _ in range(attempts):
+    for i in range(attempts):
         try:
             with socket.create_connection((host, port), timeout=2):
                 print("==> Postgres disponible", flush=True)
                 return
         except OSError:
             time.sleep(1)
+            if i % 10 == 9:
+                print(f"==> Aún esperando Postgres... ({i+1}/{attempts})", flush=True)
     print("ERROR: Postgres no respondió a tiempo", flush=True)
     sys.exit(1)
 
@@ -50,11 +52,15 @@ def release():
 
 acquire()
 try:
-    # Genera migraciones faltantes de apps nuevas (Fase 9) sin interacción
-    call_command("makemigrations", "production", "marketing", "data_imports", "integrations", "notifications", interactive=False, verbosity=1)
+    # makemigrations best-effort (no tumba el arranque si una app falla)
+    for app in ("production", "marketing", "data_imports", "integrations", "notifications", "security"):
+        try:
+            call_command("makemigrations", app, interactive=False, verbosity=0)
+        except Exception as e:
+            print(f"==> makemigrations {app} omitido: {e}", flush=True)
     call_command("migrate", interactive=False, verbosity=1)
     settings_mod = os.environ.get("DJANGO_SETTINGS_MODULE", "")
-    if "production" in settings_mod:
+    if "production" in settings_mod and "development" not in settings_mod:
         call_command("collectstatic", interactive=False, verbosity=0, clear=False)
         print("==> collectstatic OK", flush=True)
     print("==> Migraciones OK", flush=True)
