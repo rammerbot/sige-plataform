@@ -42,12 +42,31 @@ OpenAPI en runtime: `GET /api/schema/` · UI: `GET /api/docs/`.
 **Export:** CSV ventas · XLSX inventario (`/reports/export/...`)
 
 
+
+### V7 – Roles y permisos
+
+**UI**
+- `/settings/roles` — catálogo de permisos por módulo, crear/editar roles, asignar `permission_codes`
+- `/settings/users` — membresías por empresa, asignar rol y activar/desactivar
+
+**API**
+- `GET /api/v1/permissions/catalog/`
+- `GET/POST/PATCH /api/v1/permissions/roles/`
+- `GET/PATCH /api/v1/permissions/memberships/`
+- `GET /api/v1/auth/me/` → `permission_codes`, `memberships[].permission_codes`
+
+**Front**
+- `useAuth().permissionCodes` y `hasPermission(code)`
+- Menú **Administración** en sidebar
+
+**Nota:** con catálogo vacío o usuario sin códigos, `hasPermission` no bloquea (modo no disruptivo). Platform admin siempre autorizado.
+
 ## Estado del proyecto (actualizado)
 
 | Campo | Valor |
 |-------|-------|
-| **Versión API** | `0.17.0` |
-| **Fase / bloque** | V6 – Reportes operativos + menú categorizado |
+| **Versión API** | `0.18.0` |
+| **Fase / bloque** | V7 – Roles y permisos UI |
 | **Fecha doc.** | 2026-12-25 |
 | **Stack** | Django 5.1 + DRF · Next.js 14 · PostgreSQL · Redis · Celery · Docker |
 
@@ -61,6 +80,7 @@ OpenAPI en runtime: `GET /api/schema/` · UI: `GET /api/docs/`.
 | V4 | Caja, CxC, gastos, tesorería, CxP |
 | **V5** | Documentos fiscales desde venta, emisión, NC, PDF, series, impuestos |
 | **V6** | Reportes operativos (ventas/inventario/finanzas/clientes) + menú lateral por categorías |
+| **V7** | Roles, permisos granulares, membresías y permisos en /me |
 
 ### Ejecución local
 

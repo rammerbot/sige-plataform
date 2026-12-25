@@ -72,16 +72,28 @@ class LoginExplicitView(APIView):
 
 
 class MeView(APIView):
-    """Perfil del usuario autenticado + membresías activas."""
+    """Perfil del usuario autenticado + membresías y permisos efectivos (V7)."""
 
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request):
         user = request.user
         memberships = user.get_memberships()
+        mem_data = MembershipSerializer(memberships, many=True).data
+        all_codes = sorted({c for md in mem_data for c in (md.get("permission_codes") or [])})
+        # Si hay empresa en contexto, permisos de esa membresía
+        company = getattr(request, "company", None)
+        company_codes = all_codes
+        if company:
+            for md in mem_data:
+                if str(md.get("company") or "") == str(company.id):
+                    company_codes = md.get("permission_codes") or []
+                    break
         data = {
             "user": UserSerializer(user).data,
-            "memberships": MembershipSerializer(memberships, many=True).data,
+            "memberships": mem_data,
+            "permission_codes": company_codes,
+            "all_permission_codes": all_codes,
             "context": {
                 "tenant_id": str(request.tenant.id) if getattr(request, "tenant", None) else None,
                 "company_id": str(request.company.id) if getattr(request, "company", None) else None,

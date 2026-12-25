@@ -30,6 +30,8 @@ class MembershipSerializer(serializers.ModelSerializer):
     tenant_name = serializers.CharField(source="tenant.name", read_only=True)
     company_name = serializers.SerializerMethodField()
     role_name = serializers.CharField(source="role.name", read_only=True, default=None)
+    role_code = serializers.CharField(source="role.code", read_only=True, default=None)
+    permission_codes = serializers.SerializerMethodField()
 
     class Meta:
         model = UserMembership
@@ -41,12 +43,19 @@ class MembershipSerializer(serializers.ModelSerializer):
             "company_name",
             "role",
             "role_name",
+            "role_code",
+            "permission_codes",
             "is_owner",
             "is_active",
         ]
 
     def get_company_name(self, obj):
         return str(obj.company) if obj.company else None
+
+    def get_permission_codes(self, obj):
+        if not obj.role_id:
+            return []
+        return list(obj.role.permissions.values_list("code", flat=True))
 
 
 class MeSerializer(serializers.Serializer):

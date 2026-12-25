@@ -10,8 +10,8 @@ def health_check(request):
     return Response({
         "status": "ok",
         "service": "SIGE API",
-        "version": "0.17.0",
-        "phase": "17 - V6 Reportes + menú categorizado",
+        "version": "0.18.0",
+        "phase": "18 - V7 Roles y permisos UI",
         "brand": "RammerBot",
     })
 

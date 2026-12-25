@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { fetchMe, login as apiLogin } from "@/lib/api";
 
 type Membership = {
@@ -11,6 +11,8 @@ type Membership = {
   company_name?: string | null;
   role?: string | null;
   role_name?: string | null;
+  role_code?: string | null;
+  permission_codes?: string[];
   is_owner?: boolean;
   is_active?: boolean;
 };
@@ -28,6 +30,7 @@ type User = {
 type AuthState = {
   user: User | null;
   memberships: Membership[];
+  permissionCodes: string[];
   loading: boolean;
   companyId: string | null;
   tenantId: string | null;
@@ -38,6 +41,7 @@ type AuthState = {
   setTenantId: (id: string | null) => void;
   setBranchId: (id: string | null) => void;
   refreshUser: () => Promise<void>;
+  hasPermission: (code: string | string[]) => boolean;
 };
 
 const AuthContext = createContext<AuthState | undefined>(undefined);
@@ -45,6 +49,7 @@ const AuthContext = createContext<AuthState | undefined>(undefined);
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [memberships, setMemberships] = useState<Membership[]>([]);
+  const [permissionCodes, setPermissionCodes] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [companyId, setCompanyIdState] = useState<string | null>(null);
   const [tenantId, setTenantIdState] = useState<string | null>(null);
@@ -88,15 +93,44 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [setCompanyId, setTenantId]
   );
 
+  const resolveCodes = useCallback(
+    (me: Record<string, unknown>, ms: Membership[], company: string | null) => {
+      if (Array.isArray(me.permission_codes) && me.permission_codes.length) {
+        return me.permission_codes as string[];
+      }
+      if (company) {
+        const m = ms.find((x) => String(x.company) === String(company));
+        if (m?.permission_codes?.length) return m.permission_codes;
+      }
+      const all = new Set<string>();
+      ms.forEach((m) => (m.permission_codes || []).forEach((c) => all.add(c)));
+      return Array.from(all);
+    },
+    []
+  );
+
   const refreshUser = useCallback(async () => {
-    const me = await fetchMe();
-    // API returns { user, memberships, context }
-    const u = me.user || me;
-    const ms: Membership[] = me.memberships || [];
+    const me = (await fetchMe()) as Record<string, unknown>;
+    const u = (me.user || me) as User;
+    const ms: Membership[] = (me.memberships as Membership[]) || [];
     setUser(u);
     setMemberships(ms);
     applyMembershipDefaults(ms);
-  }, [applyMembershipDefaults]);
+    const cid =
+      (typeof window !== "undefined" && localStorage.getItem("sige_company_id")) ||
+      (me.context as { company_id?: string } | undefined)?.company_id ||
+      null;
+    setPermissionCodes(resolveCodes(me, ms, cid));
+  }, [applyMembershipDefaults, resolveCodes]);
+
+  // Recalcular permisos al cambiar empresa
+  useEffect(() => {
+    if (!memberships.length) return;
+    const m = memberships.find((x) => String(x.company) === String(companyId));
+    if (m?.permission_codes) {
+      setPermissionCodes(m.permission_codes);
+    }
+  }, [companyId, memberships]);
 
   useEffect(() => {
     const token = typeof window !== "undefined" ? localStorage.getItem("sige_access") : null;
@@ -108,6 +142,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         .catch(() => {
           setUser(null);
           setMemberships([]);
+          setPermissionCodes([]);
         })
         .finally(() => setLoading(false));
     } else {
@@ -122,7 +157,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
     localStorage.setItem("sige_access", data.access as string);
     localStorage.setItem("sige_refresh", data.refresh as string);
-    // login response may include memberships
     if (Array.isArray((data as { memberships?: Membership[] }).memberships)) {
       const ms = (data as { memberships: Membership[] }).memberships;
       setMemberships(ms);
@@ -142,32 +176,58 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     localStorage.removeItem("sige_branch_id");
     setUser(null);
     setMemberships([]);
+    setPermissionCodes([]);
     setCompanyIdState(null);
     setTenantIdState(null);
     setBranchIdState(null);
     window.location.href = "/login";
   };
 
-  return (
-    <AuthContext.Provider
-      value={{
-        user,
-        memberships,
-        loading,
-        companyId,
-        tenantId,
-        branchId,
-        login,
-        logout,
-        setCompanyId,
-        setTenantId,
-        setBranchId,
-        refreshUser,
-      }}
-    >
-      {children}
-    </AuthContext.Provider>
+  const hasPermission = useCallback(
+    (code: string | string[]) => {
+      if (user?.is_platform_admin) return true;
+      // demo/admin sin códigos aún: no bloquear de golpe
+      if (!permissionCodes.length) return true;
+      const need = Array.isArray(code) ? code : [code];
+      return need.some((c) => permissionCodes.includes(c) || permissionCodes.includes("*"));
+    },
+    [permissionCodes, user]
   );
+
+  const value = useMemo(
+    () => ({
+      user,
+      memberships,
+      permissionCodes,
+      loading,
+      companyId,
+      tenantId,
+      branchId,
+      login,
+      logout,
+      setCompanyId,
+      setTenantId,
+      setBranchId,
+      refreshUser,
+      hasPermission,
+    }),
+    [
+      user,
+      memberships,
+      permissionCodes,
+      loading,
+      companyId,
+      tenantId,
+      branchId,
+      setCompanyId,
+      setTenantId,
+      setBranchId,
+      refreshUser,
+      hasPermission,
+    ]
+  );
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
 export function useAuth() {

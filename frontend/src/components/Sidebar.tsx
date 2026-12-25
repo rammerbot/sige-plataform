@@ -20,6 +20,7 @@ import {
   Bell,
   Landmark,
   Receipt,
+  Shield,
 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import clsx from "clsx";
@@ -78,6 +79,14 @@ const navGroups: NavGroup[] = [
     items: [
       { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
       { href: "/reports", label: "Reportes", icon: BarChart3 },
+    ],
+  },
+  {
+    id: "admin",
+    label: "Administración",
+    items: [
+      { href: "/settings/roles", label: "Roles y permisos", icon: Shield },
+      { href: "/settings/users", label: "Usuarios / membresías", icon: Users },
     ],
   },
 ];
