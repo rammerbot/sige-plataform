@@ -48,7 +48,7 @@ class DocumentSeries(TimeStampedModel, SoftDeleteModel, CompanyScopedModel):
     def allocate_number(cls, series_id):
         """Asigna número de forma atómica y segura (RB-016)."""
         with transaction.atomic():
-            series = cls.objects.select_for_update().get(pk=series_id)
+            series = cls.objects.select_for_update(of=("self",)).get(pk=series_id)
             num = series.next_number
             series.next_number = num + 1
             series.save(update_fields=["next_number", "updated_at"])

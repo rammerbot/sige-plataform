@@ -1,5 +1,6 @@
 from django.urls import path
 from .views import (
+    FxSalesByCurrencyView, FxDifferentialView, FxRateHistoryView,
     ExportSalesCSVView, ExportInventoryXLSXView,
     DashboardView, SalesSummaryView, SalesByPeriodView, SalesByDimensionView, SalesMarginView,
     InventoryValuationView, InventoryLowStockView, InventoryMovementsView,
@@ -21,4 +22,11 @@ urlpatterns = [
     path("branches/comparison/", BranchComparisonView.as_view(), name="reports-branch-comparison"),
     path("export/sales.csv", ExportSalesCSVView.as_view(), name="export-sales-csv"),
     path("export/inventory.xlsx", ExportInventoryXLSXView.as_view(), name="export-inventory-xlsx"),
+]
+
+# Multimoneda / diferencial cambiario
+urlpatterns += [
+    path("fx/sales-by-currency/", FxSalesByCurrencyView.as_view(), name="reports-fx-sales-by-currency"),
+    path("fx/differential/", FxDifferentialView.as_view(), name="reports-fx-differential"),
+    path("fx/rate-history/", FxRateHistoryView.as_view(), name="reports-fx-rate-history"),
 ]

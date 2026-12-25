@@ -8,11 +8,9 @@ from rest_framework.response import Response
 from rest_framework.exceptions import ValidationError, PermissionDenied
 from apps.core.permissions import IsAuthenticatedAndActive, IsTenantMember
 from apps.core.tenant_resolve import resolve_tenant_context
-from .services import (
-    SalesReportService, InventoryReportService, FinancialReportService,
-    CustomerReportService, DashboardService,
-)
 
+
+from .services import CustomerReportService, DashboardService, FinancialReportService, FxReportService, InventoryReportService, SalesReportService
 
 def _require_company(request):
     resolve_tenant_context(request)
@@ -209,3 +207,44 @@ class ExportInventoryXLSXView(APIView):
         )
         resp["Content-Disposition"] = 'attachment; filename="inventory.xlsx"'
         return resp
+
+
+
+class FxSalesByCurrencyView(APIView):
+    permission_classes = [IsAuthenticatedAndActive, IsTenantMember]
+
+    def get(self, request):
+        company = _require_company(request)
+        date_from, date_to = _dates(request)
+        branch_id = _branch(request)
+        data = FxReportService.sales_by_currency(
+            company, date_from=date_from, date_to=date_to, branch_id=branch_id
+        )
+        return Response(data)
+
+
+class FxDifferentialView(APIView):
+    permission_classes = [IsAuthenticatedAndActive, IsTenantMember]
+
+    def get(self, request):
+        company = _require_company(request)
+        as_of = request.query_params.get("as_of")
+        if as_of:
+            from datetime import date as date_cls
+            as_of = date_cls.fromisoformat(as_of)
+        else:
+            as_of = None
+        data = FxReportService.open_fx_differential(company, as_of=as_of)
+        return Response(data)
+
+
+class FxRateHistoryView(APIView):
+    permission_classes = [IsAuthenticatedAndActive, IsTenantMember]
+
+    def get(self, request):
+        company = _require_company(request)
+        base = request.query_params.get("base", "USD")
+        quote = request.query_params.get("quote", "VES")
+        limit = int(request.query_params.get("limit", 90))
+        data = FxReportService.rate_history(company, base=base, quote=quote, limit=limit)
+        return Response(data)

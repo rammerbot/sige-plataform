@@ -1,3 +1,4 @@
+from apps.security.hardening import LoginRateThrottle
 """Vistas de autenticación y perfil."""
 from django.contrib.auth import authenticate
 from rest_framework import permissions, status
@@ -14,6 +15,7 @@ from apps.accounts.serializers import (
 
 class LoginView(TokenObtainPairView):
     serializer_class = EmailTokenObtainPairSerializer
+    throttle_classes = [LoginRateThrottle]
     permission_classes = [permissions.AllowAny]
 
 
@@ -22,6 +24,7 @@ class RefreshView(TokenRefreshView):
 
 
 class LoginExplicitView(APIView):
+    throttle_classes = [LoginRateThrottle]
     """
     Login explícito email+password (alternativa robusta).
     POST { "email": "...", "password": "..." }

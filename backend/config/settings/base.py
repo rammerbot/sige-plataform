@@ -60,11 +60,13 @@ INSTALLED_APPS = [
     "apps.notifications",
     "apps.imports",
     "apps.audit",
+    "apps.security",
     "apps.support",
 ]
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    "apps.security.hardening.SecurityHeadersMiddleware",
     "corsheaders.middleware.CorsMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -145,6 +147,16 @@ REST_FRAMEWORK = {
     "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
     "PAGE_SIZE": 25,
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+    # Rate limits activos (Bloque A – seguridad)
+    "DEFAULT_THROTTLE_CLASSES": [
+        "apps.security.hardening.BurstRateThrottle",
+        "apps.security.hardening.SustainedRateThrottle",
+    ],
+    "DEFAULT_THROTTLE_RATES": {
+        "burst": os.environ.get("THROTTLE_BURST", "120/min"),
+        "sustained": os.environ.get("THROTTLE_SUSTAINED", "5000/day"),
+        "login": os.environ.get("THROTTLE_LOGIN", "10/min"),
+    },
 }
 
 SIMPLE_JWT = {
@@ -195,3 +207,28 @@ CELERY_TIMEZONE = TIME_ZONE
 BRAND_PRIMARY_COLOR = "#EF7522"
 BRAND_NAME = "SIGE"
 BRAND_FAMILY = "RammerBot"
+
+
+# ---------------------------------------------------------------------------
+# Seguridad / hardening (Bloque A punto 8)
+# ---------------------------------------------------------------------------
+# Secrets: SECRET_KEY y POSTGRES_PASSWORD DEBEN venir de entorno en producción.
+# Nunca commitear valores reales.
+SIGE_REQUIRE_SECURE_SECRETS = os.environ.get("SIGE_REQUIRE_SECURE_SECRETS", "false").lower() in ("1", "true", "yes")
+if SIGE_REQUIRE_SECURE_SECRETS:
+    if not os.environ.get("SECRET_KEY") or SECRET_KEY.startswith("dev-"):
+        raise RuntimeError("SECRET_KEY inseguro o ausente. Configure un secret de producción.")
+    if os.environ.get("POSTGRES_PASSWORD", "sige_secure_password") in ("sige_secure_password", "postgres", "password"):
+        raise RuntimeError("POSTGRES_PASSWORD por defecto no permitido en modo seguro.")
+
+# RLS opcional (PostgreSQL). Activar con: python manage.py enable_rls
+SIGE_ENABLE_RLS = os.environ.get("SIGE_ENABLE_RLS", "false").lower() in ("1", "true", "yes")
+
+# Headers adicionales (además de SecurityHeadersMiddleware)
+SECURE_CONTENT_TYPE_NOSNIFF = True
+SECURE_BROWSER_XSS_FILTER = True  # legacy browsers
+X_FRAME_OPTIONS = "DENY"
+SESSION_COOKIE_HTTPONLY = True
+CSRF_COOKIE_HTTPONLY = True
+SESSION_COOKIE_SAMESITE = "Lax"
+CSRF_COOKIE_SAMESITE = "Lax"

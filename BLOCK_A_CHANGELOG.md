@@ -299,3 +299,95 @@ open → movements (ventas POS generan SALE_CASH/SALE_OTHER) → close (motivo s
   - ventas (list + confirm cross-company)
   - inventario (balances)
   - caja (sessions)
+
+---
+
+## Bloque A punto 5 – Motor fiscal no fiscal + fix crédito/contado + stock temprano
+
+### Fix cobro de contado
+- Causa: `register_payment` solo aceptaba ventas CONFIRMADAS → el POS no lograba
+  adjuntar pagos en borrador → `amount_due = total` → falla límite de crédito (0).
+- Fix: pagos permitidos en DRAFT; caja/CxC se consolidan en `confirm_sale`.
+- Crédito solo se evalúa sobre el saldo real (`amount_due` tras sumar pagos).
+
+### Stock en POS
+- Validación al **agregar** producto y al **cambiar cantidad** (antes del cobro).
+- Pre-check adicional al confirmar (backend + frontend).
+
+### Motor fiscal (Spec §13 / RB-016)
+- `create_from_sale` acepta: invoice, non_fiscal, delivery_note, dispatch_guide, contingency.
+- Auto-emisión con **numeración real** (`DocumentSeries.allocate_number`) para series no fiscales.
+- `ensure_sale_document` / `get_default_series` – ticket/comprobante al confirmar venta.
+- `select_for_update(of=("self",))` en allocate_number.
+
+---
+
+## Bloque A punto 6 – Multimoneda completa + diferencial cambiario
+
+### CurrencyService (`apps/currencies/services.py`)
+- `get_rate` / `get_rate_record` – tasa histórica por fecha (no sobrescribe)
+- `register_rate` – inserta nueva tasa (Spec 19.3)
+- `convert` / `to_functional` – conversión con tasa explícita o histórica
+- `snapshot_rate_for_sale` – captura tasa en confirmación de venta
+- `fx_differential` – ganancia/pérdida vs tasa original
+- `open_balances_fx_report` – diferencial sobre CxC/CxP abiertas
+- `sales_by_currency_report` – ventas por moneda + equivalente funcional
+- `rate_history` – historial de tasas
+
+### Ventas
+- Al confirmar se guarda `sale.exchange_rate` (snapshot histórico)
+
+### API
+- `POST /currencies/convert/`
+- `POST /currencies/rates/register/`
+- `GET /reports/fx/sales-by-currency/`
+- `GET /reports/fx/differential/`
+- `GET /reports/fx/rate-history/`
+
+---
+
+## Bloque A punto 7 – E2E + concurrencia + fix crédito/stock + seed
+
+### Fixes críticos
+1. **Crédito en contado**: `confirm_sale(..., payments=[...])` registra pagos
+   **antes** del chequeo de crédito. POS envía pagos en el body de `/confirm/`.
+   Tolerancia de redondeo < 0.01 → amount_due = 0.
+2. **Stock**: validación en backend + bloqueo en POS al agregar/cambiar qty
+   y antes de create/confirm. Mensaje "Stock insuficiente".
+
+### Seed
+```bash
+python manage.py migrate
+python manage.py seed_demo
+python manage.py seed_block_a
+```
+Productos: PROD-OK (50), PROD-LOW (2), PROD-ZERO (0), SERV-01
+Clientes: CF-001 credit_limit=0, CLI-CRED credit_limit=1000
+Caja CAJA-01 abierta, tasas USD/VES, series TICKET/FACT
+
+### Tests
+`backend/tests/test_block_a_e2e.py`
+- contado con pago en confirm no falla crédito
+- stock 0 bloquea confirm
+- concurrencia no deja stock negativo
+- snapshot exchange_rate
+
+---
+
+## Bloque A punto 8 – Hardening de seguridad + clamp de stock en POS
+
+### Seguridad
+- Rate limits DRF activos: burst / sustained / login (configurable por env)
+- `SecurityHeadersMiddleware`: nosniff, DENY frame, Referrer-Policy, Permissions-Policy, HSTS
+- Production settings: SECRET_KEY obligatorio, cookies secure, HSTS, CORS estricto
+- `SIGE_REQUIRE_SECURE_SECRETS` bloquea secrets por defecto
+- RLS opcional: `python manage.py enable_rls` (+ `SIGE_ENABLE_RLS=true`)
+- Contexto RLS por request: `app.current_company_id`
+- `.env.example` documentado
+
+### POS stock UX
+- Input de cantidad con `max = stock disponible`
+- Si el usuario escribe más → se ajusta al máximo y mensaje claro
+- Si stock = 0 → se quita la línea del carrito
+- Hint "disp. N" bajo la cantidad
+- Escaneo barcode no supera disponible

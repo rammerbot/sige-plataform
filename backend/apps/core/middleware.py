@@ -30,6 +30,14 @@ class TenantContextMiddleware:
         if user is not None and getattr(user, "is_authenticated", False):
             set_current_user(user)
             self._resolve_context(request, user)
+        # RLS opcional: contexto de empresa en sesión PostgreSQL
+        try:
+            company = getattr(request, "company", None)
+            user = getattr(request, "user", None)
+            bypass = bool(user and getattr(user, "is_platform_admin", False))
+            apply_rls_db_context(getattr(company, "id", None), bypass=bypass)
+        except Exception:
+            pass
         response = self.get_response(request)
         clear_context()
         return response
@@ -132,3 +140,28 @@ class TenantContextMiddleware:
                         request.branch = branch
                     except (Branch.DoesNotExist, ValueError):
                         pass
+
+
+def apply_rls_db_context(company_id=None, bypass=False):
+    """
+    Propaga company_id a PostgreSQL para políticas RLS opcionales.
+    No falla si el backend no es Postgres o RLS no está activo.
+    """
+    from django.conf import settings
+    from django.db import connection
+    if not getattr(settings, "SIGE_ENABLE_RLS", False):
+        return
+    if connection.vendor != "postgresql":
+        return
+    try:
+        with connection.cursor() as cursor:
+            if bypass:
+                cursor.execute("SELECT set_config('app.bypass_rls', '1', true)")
+            else:
+                cursor.execute("SELECT set_config('app.bypass_rls', '0', true)")
+            cursor.execute(
+                "SELECT set_config('app.current_company_id', %s, true)",
+                [str(company_id) if company_id else ""],
+            )
+    except Exception:
+        pass

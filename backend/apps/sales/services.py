@@ -152,7 +152,7 @@ class SalesService:
 
     @classmethod
     @transaction.atomic
-    def confirm_sale(cls, sale: Sale, user=None, create_fiscal_draft: bool = False):
+    def confirm_sale(cls, sale: Sale, user=None, create_fiscal_draft: bool = False, payments=None):
         """
         Confirma una venta en borrador de forma atómica.
 
@@ -196,6 +196,42 @@ class SalesService:
 
         # Validar stock antes de cualquier side-effect
         cls._validate_stock_availability(sale)
+
+        # Pagos enviados junto con la confirmación (POS de contado)
+        # Se registran ANTES del chequeo de crédito para que amount_due refleje lo cobrado.
+        if payments:
+            for p in payments:
+                method = p.get("payment_method") if isinstance(p, dict) else p
+                amount = p.get("amount") if isinstance(p, dict) else None
+                if isinstance(p, dict):
+                    method_id = p.get("payment_method") or p.get("payment_method_id")
+                    amount = p.get("amount")
+                    currency = p.get("currency")
+                    reference = p.get("reference", "")
+                    change_amount = p.get("change_amount", 0)
+                else:
+                    continue
+                if not method_id or amount is None:
+                    continue
+                try:
+                    pm = PaymentMethod.objects.get(pk=method_id, company=sale.company)
+                except PaymentMethod.DoesNotExist:
+                    raise ValidationError(f"Método de pago no encontrado: {method_id}")
+                # Crear SalePayment directo (sin side-effects de caja; se aplican más abajo)
+                amt = Decimal(str(amount))
+                if amt <= 0:
+                    continue
+                SalePayment.objects.create(
+                    company=sale.company,
+                    tenant=sale.tenant,
+                    sale=sale,
+                    payment_method=pm,
+                    amount=amt,
+                    currency=currency or sale.currency,
+                    reference=reference or "",
+                    change_amount=Decimal(str(change_amount or 0)),
+                    created_by=user,
+                )
 
         settings = None
         try:
@@ -249,9 +285,22 @@ class SalesService:
         sale.tax_total = tax_total
         sale.total = (subtotal + tax_total).quantize(Decimal("0.0001"))
 
+        # Snapshot de tasa histórica hacia moneda funcional (CA-10 / Spec 19.3)
+        try:
+            from apps.currencies.services import CurrencyService
+            rate = CurrencyService.snapshot_rate_for_sale(sale)
+            if rate and rate > 0:
+                sale.exchange_rate = rate
+        except Exception:
+            pass
+
         paid = sale.payments.aggregate(s=Sum("amount"))["s"] or Decimal("0")
         sale.amount_paid = paid
         sale.amount_due = max(sale.total - sale.amount_paid, Decimal("0"))
+        # Tolerancia de redondeo: < 0.01 se considera liquidado (contado POS)
+        if sale.amount_due < Decimal("0.01"):
+            sale.amount_due = Decimal("0")
+            sale.amount_paid = sale.total
 
         cls._check_credit(sale.customer, sale.amount_due)
 
@@ -301,7 +350,7 @@ class SalesService:
                     session=sale.cash_session,
                     movement_type=mov_type,
                     amount=payment.amount,
-                    actor=user,
+                    user=user,
                     reference=sale.number,
                     notes=f"Cobro venta {sale.number} – {payment.payment_method}",
                     affects_cash=is_cash,
@@ -322,9 +371,11 @@ class SalesService:
 
         cls._generate_commission(sale)
 
-        if create_fiscal_draft:
-            try:
-                from apps.invoicing.services import InvoicingService
+        # Documento comercial/fiscal (no fiscal por defecto, con numeración real)
+        try:
+            from apps.invoicing.services import InvoicingService
+            if create_fiscal_draft:
+                # Preferir factura fiscal si se pide explícitamente
                 from apps.invoicing.models import DocumentSeries
                 series = (
                     DocumentSeries.objects.filter(
@@ -336,15 +387,20 @@ class SalesService:
                     .first()
                 )
                 if series:
-                    InvoicingService.create_from_sale(sale, series, user=user)
-            except Exception:
-                pass
+                    InvoicingService.create_from_sale(sale, series, user=user, auto_issue=False)
+                else:
+                    InvoicingService.ensure_sale_document(sale, user=user)
+            else:
+                # Ticket / comprobante no fiscal con numeración de serie
+                InvoicingService.ensure_sale_document(sale, user=user, prefer_non_fiscal=True)
+        except Exception:
+            pass
 
         sale.status = Sale.Status.CONFIRMED
         sale.confirmed_at = timezone.now()
         sale.updated_by = user
         sale.save(update_fields=[
-            "subtotal", "discount_total", "tax_total", "total",
+            "subtotal", "discount_total", "tax_total", "total", "exchange_rate",
             "amount_paid", "amount_due", "payment_status",
             "status", "confirmed_at", "updated_by", "updated_at",
         ])
@@ -353,7 +409,7 @@ class SalesService:
             from apps.audit.services import AuditService
             AuditService.log(
                 company=sale.company,
-                actor=user,
+                user=user,
                 action="sale.confirm",
                 entity_type="Sale",
                 entity_id=str(sale.id),
@@ -432,10 +488,13 @@ class SalesService:
         sale = Sale.objects.select_for_update(of=("self",)).get(pk=sale.pk)
 
         if sale.status not in (
+            Sale.Status.DRAFT,
             Sale.Status.CONFIRMED,
             Sale.Status.PARTIALLY_RETURNED,
         ):
-            raise ValidationError("Solo se registran pagos en ventas confirmadas.")
+            raise ValidationError(
+                "Solo se registran pagos en ventas en borrador o confirmadas."
+            )
 
         amount = Decimal(str(amount))
         if amount <= 0:
@@ -454,57 +513,62 @@ class SalesService:
         )
 
         sale.amount_paid = (sale.amount_paid or Decimal("0")) + amount
-        sale.amount_due = max(sale.total - sale.amount_paid, Decimal("0"))
-        if sale.amount_due <= 0:
-            sale.payment_status = Sale.PaymentStatus.PAID
+        # En borrador el total puede aún no estar recalculado; amount_due definitivo en confirm_sale
+        if sale.total and sale.total > 0:
+            sale.amount_due = max(sale.total - sale.amount_paid, Decimal("0"))
+            if sale.amount_due <= 0:
+                sale.payment_status = Sale.PaymentStatus.PAID
+            else:
+                sale.payment_status = Sale.PaymentStatus.PARTIAL
         else:
             sale.payment_status = Sale.PaymentStatus.PARTIAL
         sale.save(update_fields=[
             "amount_paid", "amount_due", "payment_status", "updated_at"
         ])
 
-        if sale.cash_session_id:
+        # Movimientos de caja y CxC solo si la venta ya está confirmada.
+        # En borrador los pagos quedan registrados y se consolidan en confirm_sale.
+        if sale.status in (Sale.Status.CONFIRMED, Sale.Status.PARTIALLY_RETURNED):
+            if sale.cash_session_id:
+                try:
+                    session = sale.cash_session
+                    if session.status == session.Status.OPEN:
+                        from apps.cash_registers.services import CashRegisterService
+                        from apps.cash_registers.models import CashMovement
+                        is_cash = cls._is_cash_method(payment_method)
+                        CashRegisterService.add_movement(
+                            session=session,
+                            movement_type=(
+                                CashMovement.MovementType.SALE_CASH
+                                if is_cash
+                                else CashMovement.MovementType.SALE_OTHER
+                            ),
+                            amount=amount,
+                            user=user,
+                            reference=sale.number,
+                            notes=f"Abono venta {sale.number}",
+                            affects_cash=is_cash,
+                        )
+                except Exception:
+                    pass
+
             try:
-                session = sale.cash_session
-                if session.status == session.Status.OPEN:
-                    from apps.cash_registers.services import CashRegisterService
-                    from apps.cash_registers.models import CashMovement
-                    is_cash = cls._is_cash_method(payment_method)
-                    CashRegisterService.add_movement(
-                        session=session,
-                        movement_type=(
-                            CashMovement.MovementType.SALE_CASH
-                            if is_cash
-                            else CashMovement.MovementType.SALE_OTHER
-                        ),
-                        amount=amount,
-                        actor=user,
-                        reference=sale.number,
-                        notes=f"Abono venta {sale.number}",
-                        affects_cash=is_cash,
+                from apps.receivables.models import AccountReceivable
+                from apps.receivables.services import ReceivableService
+                ar = AccountReceivable.objects.filter(sale=sale).exclude(
+                    status__in=["paid", "written_off", "PAID", "WRITTEN_OFF"]
+                ).first()
+                if ar and ar.balance > 0:
+                    ReceivableService.apply_payment(
+                        receivable=ar,
+                        amount=min(amount, ar.balance),
+                        currency=currency or sale.currency,
+                        payment_method=payment_method,
+                        reference=reference or sale.number,
+                        user=user,
                     )
             except Exception:
                 pass
-
-        try:
-            from apps.receivables.models import AccountReceivable
-            from apps.receivables.services import ReceivableService
-            ar = AccountReceivable.objects.filter(
-                sale=sale
-            ).exclude(
-                status__in=["paid", "written_off", "PAID", "WRITTEN_OFF"]
-            ).first()
-            if ar and ar.balance > 0:
-                ReceivableService.apply_payment(
-                    receivable=ar,
-                    amount=min(amount, ar.balance),
-                    currency=currency or sale.currency,
-                    payment_method=payment_method,
-                    reference=reference or sale.number,
-                    actor=user,
-                )
-        except Exception:
-            pass
 
         return payment
 
@@ -564,7 +628,7 @@ class SalesService:
                         session=session,
                         movement_type=CashMovement.MovementType.REFUND,
                         amount=sale.amount_paid,
-                        actor=user,
+                        user=user,
                         reference=sale.number,
                         notes=f"Anulación venta {sale.number}: {reason}",
                         affects_cash=True,
@@ -589,7 +653,7 @@ class SalesService:
             from apps.audit.services import AuditService
             AuditService.log(
                 company=sale.company,
-                actor=user,
+                user=user,
                 action="sale.void",
                 entity_type="Sale",
                 entity_id=str(sale.id),

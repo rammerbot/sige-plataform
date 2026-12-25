@@ -18,6 +18,8 @@ import {
   fetchPaymentMethods,
   fetchProducts,
   fetchStockBalances,
+  fetchCustomers,
+  fetchWarehouses,
   registerSalePayment,
 } from "@/lib/api";
 import { getErrorMessage } from "@/lib/errors";
@@ -56,6 +58,9 @@ export default function POSPage() {
   const [methods, setMethods] = useState<Record<string, unknown>[]>([]);
   const [cashSessionId, setCashSessionId] = useState<string | null>(null);
   const [cashSessionLabel, setCashSessionLabel] = useState("");
+  const [stockByProduct, setStockByProduct] = useState<Record<string, number>>({});
+  const [warehouseId, setWarehouseId] = useState<string | null>(null);
+  const [customerId, setCustomerId] = useState<string | null>(null);
   const [payMethodId, setPayMethodId] = useState("");
   const [payAmount, setPayAmount] = useState("");
   const barcodeRef = useRef<HTMLInputElement>(null);
@@ -71,6 +76,41 @@ export default function POSPage() {
         const list = m as Record<string, unknown>[];
         setMethods(list);
         if (list[0]?.id) setPayMethodId(String(list[0].id));
+      })
+      .catch(() => {});
+    fetchCustomers()
+      .then((list) => {
+        const arr = list as Record<string, unknown>[];
+        if (arr[0]?.id) setCustomerId(String(arr[0].id));
+      })
+      .catch(() => {});
+    fetchWarehouses()
+      .then((list) => {
+        const arr = list as Record<string, unknown>[];
+        if (arr[0]?.id) setWarehouseId(String(arr[0].id));
+      })
+      .catch(() => {});
+    fetchStockBalances()
+      .then((balances) => {
+        const map: Record<string, number> = {};
+        for (const b of balances as Record<string, unknown>[]) {
+          const pid =
+            typeof b.product === "object" && b.product
+              ? String((b.product as Record<string, unknown>).id || "")
+              : String(b.product || "");
+          if (!pid) continue;
+          map[pid] = (map[pid] || 0) + Number(b.quantity_on_hand ?? b.quantity ?? 0);
+        }
+        setStockByProduct(map);
+        const firstWh = (balances as Record<string, unknown>[]).find((b) => b.warehouse);
+        if (firstWh) {
+          const w = firstWh.warehouse;
+          setWarehouseId(
+            typeof w === "object" && w
+              ? String((w as Record<string, unknown>).id || "")
+              : String(w || "")
+          );
+        }
       })
       .catch(() => {});
     fetchOpenCashSessions()
@@ -134,8 +174,22 @@ export default function POSPage() {
       const sku = String(p.sku || code);
       const unitPrice = Number(p.price ?? p.sale_price ?? 0);
       const taxRate = Number(p.tax_rate ?? p.tax_percent ?? 16);
+      const available =
+        stockByProduct[productId] !== undefined
+          ? stockByProduct[productId]
+          : Number.POSITIVE_INFINITY;
       setCart((prev) => {
         const existing = prev.find((l) => l.productId === productId);
+        const nextQty = existing ? existing.qty + 1 : 1;
+        if (Number.isFinite(available) && nextQty > available) {
+          setError(
+            available <= 0
+              ? `Sin stock disponible para ${sku || name}`
+              : `Máximo disponible para ${sku || name}: ${available}`
+          );
+          setStatus("");
+          return prev;
+        }
         if (existing) {
           return prev.map((l) =>
             l.productId === productId ? { ...l, qty: l.qty + 1 } : l
@@ -161,7 +215,7 @@ export default function POSPage() {
     }
     setBarcode("");
     barcodeRef.current?.focus();
-  }, []);
+  }, [stockByProduct]);
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
@@ -251,16 +305,32 @@ export default function POSPage() {
       if (cashSessionId) payload.cash_session = cashSessionId;
       if (branchId) payload.branch = branchId;
 
+      if (warehouseId) payload.warehouse = warehouseId;
+      if (customerId) payload.customer = customerId;
+
+      // Bloqueo duro de stock (no continuar si hay faltante)
+      const shortages: string[] = [];
+      for (const line of cart) {
+        const available = stockByProduct[line.productId] ?? 0;
+        if (line.qty > available) {
+          shortages.push(
+            `${line.sku || line.name}: solicitado ${line.qty}, disponible ${available}`
+          );
+        }
+      }
+      if (shortages.length) {
+        throw new Error("Stock insuficiente:\n" + shortages.join("\n"));
+      }
+
       const sale = (await createSale(payload)) as { id: string; number?: string };
-      // Registrar pagos antes de confirmar (quedan en la venta draft)
-      for (const p of payments) {
-        await registerSalePayment(sale.id, {
+      // Pagos van en el mismo confirm (atómico con crédito/stock)
+      await confirmSale(sale.id, {
+        payments: payments.map((p) => ({
           payment_method: p.methodId,
           amount: p.amount,
           currency: p.currency,
-        });
-      }
-      await confirmSale(sale.id);
+        })),
+      });
       await swal.toast(`Venta ${sale.number || sale.id} confirmada`);
       setCart([]);
       setPayments([]);
@@ -350,8 +420,28 @@ export default function POSPage() {
                           min={1}
                           className="w-16 rounded border border-slate-200 px-1 py-0.5"
                           value={l.qty}
+                          min={1}
+                          max={Math.max(1, stockByProduct[l.productId] ?? 1)}
                           onChange={(e) => {
-                            const qty = Math.max(1, Number(e.target.value) || 1);
+                            let qty = Math.max(1, Number(e.target.value) || 1);
+                            const available = stockByProduct[l.productId];
+                            // Si conocemos el stock, no permitir superar lo disponible
+                            if (available !== undefined && available >= 0 && qty > available) {
+                              const maxQty = Math.max(0, available);
+                              setError(
+                                maxQty === 0
+                                  ? `Sin stock disponible para ${l.sku || l.name}`
+                                  : `Cantidad ajustada al máximo disponible: ${maxQty} (solicitó más de lo existente)`
+                              );
+                              qty = maxQty === 0 ? 1 : maxQty;
+                              // Si no hay stock, dejar 1 pero el cobro fallará; preferible quitar línea si 0
+                              if (maxQty === 0) {
+                                setCart((prev) => prev.filter((x) => x.id !== l.id));
+                                return;
+                              }
+                            } else {
+                              setError(null);
+                            }
                             setCart((prev) =>
                               prev.map((x) =>
                                 x.id === l.id ? { ...x, qty } : x
@@ -359,6 +449,12 @@ export default function POSPage() {
                             );
                           }}
                         />
+                        {stockByProduct[l.productId] !== undefined && (
+                          <span className="text-[10px] text-slate-400">
+                            disp. {stockByProduct[l.productId]}
+                          </span>
+                        )}
+                        </div>
                       </td>
                       <td className="px-3 py-2">{l.unitPrice.toFixed(2)}</td>
                       <td className="px-3 py-2 font-medium">

@@ -1,3 +1,4 @@
+from apps.currencies.services import CurrencyService
 """Monedas y tasas – incluye consulta a tasa BCV (oficial)."""
 import json
 import urllib.request
@@ -148,3 +149,83 @@ def bcv_rate(request):
             },
             status=status.HTTP_503_SERVICE_UNAVAILABLE,
         )
+
+
+
+from rest_framework.views import APIView
+from rest_framework.response import Response
+from rest_framework import status as http_status
+from apps.core.tenant_resolve import resolve_tenant_context
+
+
+class ConvertAmountView(APIView):
+    """GET/POST conversión puntual usando tasa histórica."""
+
+    def post(self, request):
+        resolve_tenant_context(request)
+        company = getattr(request, "company", None)
+        if not company:
+            return Response({"detail": "X-Company-ID requerido"}, status=http_status.HTTP_400_BAD_REQUEST)
+        amount = request.data.get("amount")
+        from_cur = request.data.get("from_currency") or request.data.get("from")
+        to_cur = request.data.get("to_currency") or request.data.get("to")
+        on_date = request.data.get("on_date")
+        rate = request.data.get("rate")
+        if amount is None or not from_cur or not to_cur:
+            return Response(
+                {"detail": "amount, from_currency y to_currency son requeridos"},
+                status=http_status.HTTP_400_BAD_REQUEST,
+            )
+        if on_date:
+            from datetime import date as date_cls
+            on_date = date_cls.fromisoformat(str(on_date))
+        try:
+            converted, applied = CurrencyService.convert(
+                amount,
+                from_currency=from_cur,
+                to_currency=to_cur,
+                company=company,
+                on_date=on_date,
+                rate=rate,
+            )
+        except Exception as e:
+            return Response({"detail": str(e)}, status=http_status.HTTP_400_BAD_REQUEST)
+        return Response(
+            {
+                "amount": str(amount),
+                "from_currency": from_cur,
+                "to_currency": to_cur,
+                "rate_applied": str(applied),
+                "converted": str(converted),
+                "on_date": str(on_date) if on_date else None,
+            }
+        )
+
+
+class RegisterRateView(APIView):
+    """POST nueva tasa histórica (nunca sobrescribe)."""
+
+    def post(self, request):
+        resolve_tenant_context(request)
+        company = getattr(request, "company", None)
+        if not company:
+            return Response({"detail": "X-Company-ID requerido"}, status=http_status.HTTP_400_BAD_REQUEST)
+        try:
+            ed = request.data.get("effective_date")
+            if ed and isinstance(ed, str):
+                from datetime import date as date_cls
+                ed = date_cls.fromisoformat(ed)
+            rec = CurrencyService.register_rate(
+                company,
+                base=request.data.get("base_currency") or request.data.get("base", "USD"),
+                quote=request.data.get("quote_currency") or request.data.get("quote", "VES"),
+                rate=request.data.get("rate"),
+                effective_date=ed,
+                source=request.data.get("source", "manual"),
+                notes=request.data.get("notes", ""),
+                user=request.user,
+            )
+        except Exception as e:
+            return Response({"detail": str(e)}, status=http_status.HTTP_400_BAD_REQUEST)
+        from .serializers import ExchangeRateSerializer
+        return Response(ExchangeRateSerializer(rec).data, status=http_status.HTTP_201_CREATED)

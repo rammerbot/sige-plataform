@@ -86,8 +86,15 @@ class SaleViewSet(CompanyScopedMixin, viewsets.ModelViewSet):
     @action(detail=True, methods=["post"])
     def confirm(self, request, pk=None):
         sale = self.get_object()
+        payments = request.data.get("payments") if isinstance(request.data, dict) else None
+        create_fiscal = bool(request.data.get("create_fiscal_draft")) if isinstance(request.data, dict) else False
         try:
-            sale = SalesService.confirm_sale(sale, user=request.user)
+            sale = SalesService.confirm_sale(
+                sale,
+                user=request.user,
+                create_fiscal_draft=create_fiscal,
+                payments=payments,
+            )
         except Exception as e:
             raise ValidationError(str(e))
         return Response(SaleSerializer(sale).data)

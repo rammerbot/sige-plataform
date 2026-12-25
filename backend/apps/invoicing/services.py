@@ -41,12 +41,37 @@ class InvoicingService:
             document.amount_functional = (document.total * document.exchange_rate).quantize(Decimal("0.0001"))
         document.save()
 
+    # Tipos de documento permitidos desde venta comercial
+    _SALE_DOC_TYPES = {
+        DocumentSeries.DocumentType.INVOICE,
+        DocumentSeries.DocumentType.NON_FISCAL,
+        DocumentSeries.DocumentType.DELIVERY_NOTE,
+        DocumentSeries.DocumentType.DISPATCH_GUIDE,
+        DocumentSeries.DocumentType.CONTINGENCY,
+    }
+
     @classmethod
     @transaction.atomic
-    def create_from_sale(cls, sale, series: DocumentSeries, user=None, emission_provider=None, template=None):
-        """Genera borrador de factura fiscal a partir de una venta comercial (independiente)."""
-        if series.document_type != DocumentSeries.DocumentType.INVOICE:
-            raise ValidationError("La serie debe ser de tipo factura fiscal.")
+    def create_from_sale(
+        cls,
+        sale,
+        series: DocumentSeries,
+        user=None,
+        emission_provider=None,
+        template=None,
+        auto_issue: bool = False,
+    ):
+        """
+        Genera documento (fiscal o no fiscal) a partir de una venta comercial.
+
+        - Serie fiscal (invoice): queda en DRAFT hasta issue().
+        - Serie no fiscal / contingencia / nota de entrega: puede auto_issue=True
+          para numerar y congelar de inmediato (uso POS / ticket).
+        """
+        if series.document_type not in cls._SALE_DOC_TYPES:
+            raise ValidationError(
+                f"Tipo de serie no permitido desde venta: {series.document_type}"
+            )
         company = sale.company
         customer = sale.customer
         doc = FiscalDocument.objects.create(
@@ -87,10 +112,60 @@ class InvoicingService:
         FiscalDocumentEvent.objects.create(
             tenant=sale.tenant, company=company, document=doc,
             event_type=FiscalDocumentEvent.EventType.CREATED,
-            message=f"Borrador desde venta {sale.number}",
+            message=f"Borrador desde venta {sale.number} ({series.document_type})",
             user=user,
         )
+
+        # No fiscal / contingencia / guía: emitir de inmediato si se solicita
+        should_auto = auto_issue or (
+            series.document_type in (
+                DocumentSeries.DocumentType.NON_FISCAL,
+                DocumentSeries.DocumentType.CONTINGENCY,
+                DocumentSeries.DocumentType.DELIVERY_NOTE,
+            )
+            and not series.is_fiscal
+        )
+        if should_auto:
+            doc = cls.issue(doc, user=user)
         return doc
+
+    @classmethod
+    def get_default_series(cls, company, document_type=None, prefer_non_fiscal=True):
+        """Obtiene serie por defecto para la empresa (no fiscal primero si aplica)."""
+        qs = DocumentSeries.objects.filter(company=company, is_active=True)
+        if document_type:
+            qs = qs.filter(document_type=document_type)
+        if prefer_non_fiscal:
+            series = qs.filter(
+                document_type=DocumentSeries.DocumentType.NON_FISCAL
+            ).order_by("id").first()
+            if series:
+                return series
+            series = qs.filter(is_fiscal=False).order_by("id").first()
+            if series:
+                return series
+        return qs.order_by("id").first()
+
+    @classmethod
+    @transaction.atomic
+    def ensure_sale_document(cls, sale, user=None, prefer_non_fiscal=True):
+        """
+        Garantiza un documento comercial para la venta:
+        usa serie no fiscal por defecto y la emite con numeración real.
+        """
+        existing = FiscalDocument.objects.filter(sale=sale).exclude(
+            status=FiscalDocument.Status.VOIDED
+            if hasattr(FiscalDocument.Status, "VOIDED")
+            else "voided"
+        ).first()
+        if existing:
+            return existing
+        series = cls.get_default_series(sale.company, prefer_non_fiscal=prefer_non_fiscal)
+        if not series:
+            return None
+        return cls.create_from_sale(
+            sale, series, user=user, auto_issue=not series.is_fiscal
+        )
 
     @classmethod
     @transaction.atomic
@@ -252,6 +327,7 @@ class InvoicingService:
         cls._recalc_document(doc)
         return cls.issue(doc, user=user)
 
+    @classmethod
     def mark_contingency(cls, document: FiscalDocument, reason: str, user=None):
         """Pasa a modo contingencia (Spec 13.3)."""
         if document.status not in (FiscalDocument.Status.DRAFT, FiscalDocument.Status.ISSUED):

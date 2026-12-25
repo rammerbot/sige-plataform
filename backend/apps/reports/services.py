@@ -516,3 +516,29 @@ class DashboardService:
                 "cash": "saldos de cuentas financieras",
             },
         }
+
+
+
+class FxReportService:
+    """Reportes multimoneda y diferencial cambiario – Spec §19 / §23."""
+
+    @classmethod
+    def sales_by_currency(cls, company, date_from=None, date_to=None, branch_id=None):
+        from apps.currencies.services import CurrencyService
+        return CurrencyService.sales_by_currency_report(
+            company, date_from=date_from, date_to=date_to, branch_id=branch_id
+        )
+
+    @classmethod
+    def open_fx_differential(cls, company, as_of=None):
+        from apps.currencies.services import CurrencyService
+        return CurrencyService.open_balances_fx_report(company, as_of=as_of)
+
+    @classmethod
+    def rate_history(cls, company, base="USD", quote="VES", limit=90):
+        from apps.currencies.services import CurrencyService
+        return {
+            "base": base,
+            "quote": quote,
+            "rates": CurrencyService.rate_history(company, base, quote, limit),
+        }
