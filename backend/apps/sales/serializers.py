@@ -87,7 +87,8 @@ class SaleSerializer(serializers.ModelSerializer):
         model = Sale
         fields = (
             "id", "number", "status", "payment_status", "branch", "warehouse", "customer",
-            "channel", "order", "seller", "currency", "notes", "void_reason",
+            "channel", "order", "seller", "currency", "exchange_rate", "cash_session",
+            "notes", "void_reason",
             "subtotal", "discount_total", "tax_total", "total", "amount_paid", "amount_due",
             "confirmed_at", "voided_at", "lines", "payments", "company", "created_at",
         )
@@ -96,6 +97,11 @@ class SaleSerializer(serializers.ModelSerializer):
             "total", "amount_paid", "amount_due", "confirmed_at", "voided_at",
             "void_reason", "company", "created_at",
         )
+        extra_kwargs = {
+            "number": {"required": False, "allow_blank": True},
+            "notes": {"required": False, "allow_blank": True},
+            "currency": {"required": False},
+        }
 
     def create(self, validated_data):
         lines = validated_data.pop("lines", [])

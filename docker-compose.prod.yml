@@ -1,0 +1,152 @@
+# SIGE – stack de producción
+# Uso: docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
+version: "3.9"
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-sige}
+      POSTGRES_USER: ${POSTGRES_USER:-sige}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./scripts/backups:/backups
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-sige} -d ${POSTGRES_DB:-sige}"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    restart: unless-stopped
+    networks: [sige]
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+    networks: [sige]
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: ../docker/Dockerfile.backend.prod
+    entrypoint: ["python", "/app/docker/entrypoint.backend.py"]
+    command:
+      - gunicorn
+      - config.wsgi:application
+      - --bind=0.0.0.0:8000
+      - --workers=${GUNICORN_WORKERS:-3}
+      - --threads=${GUNICORN_THREADS:-2}
+      - --timeout=120
+      - --access-logfile=-
+      - --error-logfile=-
+    env_file: .env.prod
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_PORT: "5432"
+      DJANGO_SETTINGS_MODULE: config.settings.production
+      RUN_MIGRATE: "1"
+    volumes:
+      - media_data:/app/media
+      - static_data:/app/staticfiles
+      - ./docker/entrypoint.backend.py:/app/docker/entrypoint.backend.py:ro
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/v1/health/"]
+      interval: 15s
+      timeout: 5s
+      retries: 12
+      start_period: 90s
+    restart: unless-stopped
+    networks: [sige]
+
+  celery_worker:
+    build:
+      context: ./backend
+      dockerfile: ../docker/Dockerfile.backend.prod
+    entrypoint: ["python", "/app/docker/entrypoint.backend.py"]
+    command: ["celery", "-A", "config", "worker", "-l", "info"]
+    env_file: .env.prod
+    environment:
+      POSTGRES_HOST: db
+      DJANGO_SETTINGS_MODULE: config.settings.production
+      RUN_MIGRATE: "0"
+    volumes:
+      - media_data:/app/media
+      - ./docker/entrypoint.backend.py:/app/docker/entrypoint.backend.py:ro
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+    networks: [sige]
+
+  celery_beat:
+    build:
+      context: ./backend
+      dockerfile: ../docker/Dockerfile.backend.prod
+    entrypoint: ["python", "/app/docker/entrypoint.backend.py"]
+    command: ["celery", "-A", "config", "beat", "-l", "info"]
+    env_file: .env.prod
+    environment:
+      POSTGRES_HOST: db
+      DJANGO_SETTINGS_MODULE: config.settings.production
+      RUN_MIGRATE: "0"
+    volumes:
+      - ./docker/entrypoint.backend.py:/app/docker/entrypoint.backend.py:ro
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+    networks: [sige]
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: ../docker/Dockerfile.frontend.prod
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-https://sige.example.com/api/v1}
+    env_file: .env.prod
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+    networks: [sige]
+
+  nginx:
+    image: nginx:1.27-alpine
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    volumes:
+      - ./docker/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./docker/nginx/conf.d:/etc/nginx/conf.d:ro
+      - ./docker/nginx/certs:/etc/nginx/certs:ro
+      - static_data:/var/www/static:ro
+      - media_data:/var/www/media:ro
+    depends_on:
+      - backend
+      - frontend
+    restart: unless-stopped
+    networks: [sige]
+
+networks:
+  sige:
+    driver: bridge
+
+volumes:
+  postgres_data:
+  redis_data:
+  media_data:
+  static_data:

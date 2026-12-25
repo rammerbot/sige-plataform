@@ -8,6 +8,7 @@ class CompanySettingsSerializer(serializers.ModelSerializer):
         model = CompanySettings
         fields = [
             "allow_negative_stock", "cost_method", "require_customer_on_sale",
+            "require_cash_session_on_sale", "max_line_discount_percent",
             "default_sales_channel", "fiscal_enabled", "default_tax_rate", "extra",
         ]
 

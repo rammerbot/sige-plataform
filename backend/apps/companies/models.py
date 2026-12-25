@@ -83,6 +83,13 @@ class CompanySettings(TimeStampedModel):
 
     # Ventas
     require_customer_on_sale = models.BooleanField(default=False, verbose_name="Exigir cliente en venta")
+    require_cash_session_on_sale = models.BooleanField(
+        default=False, verbose_name="Exigir sesión de caja abierta en venta"
+    )
+    max_line_discount_percent = models.DecimalField(
+        max_digits=7, decimal_places=2, default=20,
+        verbose_name="Descuento máx. % por línea sin autorización especial",
+    )
     default_sales_channel = models.CharField(max_length=50, blank=True, verbose_name="Canal de venta por defecto")
 
     # Fiscal

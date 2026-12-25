@@ -28,13 +28,16 @@ class PurchaseOrderViewSet(CompanyScopedMixin, viewsets.ModelViewSet):
         )
 
     def perform_create(self, serializer):
+        import uuid
         company = getattr(self.request, "company", None)
         if not company:
             raise ValidationError({"company": "Se requiere X-Company-ID."})
         lines_data = self.request.data.get("lines", [])
+        number = serializer.validated_data.get("number") or f"OC-{uuid.uuid4().hex[:10].upper()}"
         order = serializer.save(
             company=company,
             tenant=company.tenant,
+            number=number,
             requested_by=self.request.user,
             created_by=self.request.user,
         )
@@ -90,10 +93,13 @@ class GoodsReceiptViewSet(CompanyScopedMixin, viewsets.ModelViewSet):
         company = getattr(self.request, "company", None)
         if not company:
             raise ValidationError({"company": "Se requiere X-Company-ID."})
+        import uuid
         lines_data = self.request.data.get("lines", [])
+        number = serializer.validated_data.get("number") or f"GR-{uuid.uuid4().hex[:10].upper()}"
         receipt = serializer.save(
             company=company,
             tenant=company.tenant,
+            number=number,
             created_by=self.request.user,
         )
         for line in lines_data:

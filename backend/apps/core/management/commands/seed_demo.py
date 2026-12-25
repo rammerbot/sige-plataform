@@ -3,7 +3,7 @@ Carga datos de demostración del núcleo empresarial.
 Uso: python manage.py seed_demo
 """
 from django.core.management.base import BaseCommand
-from django.utils import timezone
+from django.utils import timezone as dj_timezone
 from django.db import transaction
 
 from apps.accounts.models import User
@@ -143,7 +143,7 @@ class Command(BaseCommand):
                 plan=plan_pro,
                 status=Subscription.STATUS_ACTIVE,
                 billing_cycle=Subscription.BILLING_MONTHLY,
-                starts_at=timezone.now(),
+                starts_at=dj_timezone.now(),
             )
 
         company, _ = Company.objects.get_or_create(
@@ -158,7 +158,15 @@ class Command(BaseCommand):
                 "state": "Distrito Capital",
             },
         )
-        CompanySettings.objects.get_or_create(company=company)
+        CompanySettings.objects.get_or_create(
+            company=company,
+            defaults={
+                "require_customer_on_sale": True,
+                "require_cash_session_on_sale": False,
+                "max_line_discount_percent": 20,
+                "allow_negative_stock": False,
+            },
+        )
 
         branch, _ = Branch.objects.get_or_create(
             company=company,
@@ -199,11 +207,12 @@ class Command(BaseCommand):
                 "first_name": "Usuario",
                 "last_name": "Demo",
                 "is_staff": False,
+                "is_active": True,
             },
         )
-        if created:
-            user.set_password("Demo1234!")
-            user.save()
+        user.is_active = True
+        user.set_password("Demo1234!")
+        user.save()
 
         UserMembership.objects.get_or_create(
             user=user,
@@ -221,11 +230,15 @@ class Command(BaseCommand):
                 "is_staff": True,
                 "is_superuser": True,
                 "is_platform_admin": True,
+                "is_active": True,
             },
         )
-        if created:
-            admin.set_password("Admin1234!")
-            admin.save()
+        admin.is_active = True
+        admin.is_staff = True
+        admin.is_superuser = True
+        admin.is_platform_admin = True
+        admin.set_password("Admin1234!")
+        admin.save()
 
         
         # --- Fase 3: catálogo e inventario demo ---
@@ -338,20 +351,70 @@ class Command(BaseCommand):
             company=company, customer=customer, name="Compras Cliente",
             defaults={"tenant": tenant, "email": "compras@cliente.com", "is_primary": True},
         )
+        Customer.objects.get_or_create(
+            company=company, code="WALK-IN",
+            defaults={
+                "tenant": tenant,
+                "person_type": Customer.PersonType.NATURAL,
+                "full_name": "Cliente ocasional",
+                "tax_id": "V-00000000",
+                "classification": Customer.Classification.OCCASIONAL,
+                "credit_limit": 0,
+                "credit_days": 0,
+            },
+        )
+        PaymentMethod.objects.get_or_create(
+            company=company, code="CASH-USD",
+            defaults={
+                "tenant": tenant, "name": "Efectivo USD",
+                "method_type": PaymentMethod.MethodType.CASH, "currency": "USD",
+            },
+        )
+        PaymentMethod.objects.get_or_create(
+            company=company, code="CASH-VES",
+            defaults={
+                "tenant": tenant, "name": "Efectivo Bs",
+                "method_type": PaymentMethod.MethodType.CASH, "currency": "VES",
+            },
+        )
+        PaymentMethod.objects.get_or_create(
+            company=company, code="TRANSFER-VES",
+            defaults={
+                "tenant": tenant, "name": "Transferencia Bs",
+                "method_type": PaymentMethod.MethodType.TRANSFER,
+                "currency": "VES", "requires_reference": True,
+            },
+        )
+        PaymentMethod.objects.get_or_create(
+            company=company, code="TRANSFER-USD",
+            defaults={
+                "tenant": tenant, "name": "Transferencia USD",
+                "method_type": PaymentMethod.MethodType.TRANSFER,
+                "currency": "USD", "requires_reference": True,
+            },
+        )
+        PaymentMethod.objects.get_or_create(
+            company=company, code="CREDIT",
+            defaults={
+                "tenant": tenant, "name": "Crédito cliente",
+                "method_type": PaymentMethod.MethodType.CREDIT, "currency": "USD",
+            },
+        )
+        # Compatibilidad con código CASH/TRANSFER antiguos
         PaymentMethod.objects.get_or_create(
             company=company, code="CASH",
-            defaults={"tenant": tenant, "name": "Efectivo", "method_type": PaymentMethod.MethodType.CASH},
+            defaults={
+                "tenant": tenant, "name": "Efectivo USD",
+                "method_type": PaymentMethod.MethodType.CASH, "currency": "USD",
+            },
         )
         PaymentMethod.objects.get_or_create(
             company=company, code="TRANSFER",
             defaults={
                 "tenant": tenant, "name": "Transferencia",
-                "method_type": PaymentMethod.MethodType.TRANSFER, "requires_reference": True,
+                "method_type": PaymentMethod.MethodType.TRANSFER,
+                "currency": "VES", "requires_reference": True,
             },
-        )
-        PaymentMethod.objects.get_or_create(
-            company=company, code="CREDIT",
-            defaults={"tenant": tenant, "name": "Crédito cliente", "method_type": PaymentMethod.MethodType.CREDIT},
         )
         CommissionRule.objects.get_or_create(
             company=company, name="General 2%",
@@ -369,7 +432,7 @@ class Command(BaseCommand):
         Currency.objects.get_or_create(code="USD", defaults={"name": "Dólar", "symbol": "$"})
         ExchangeRate.objects.get_or_create(
             company=company, base_currency="USD", quote_currency="VES",
-            effective_date=timezone.localdate(),
+            effective_date=dj_timezone.localdate(),
             defaults={"tenant": tenant, "rate": Decimal("36.50"), "source": "manual"},
         )
         CashRegister.objects.get_or_create(
@@ -401,14 +464,14 @@ class Command(BaseCommand):
             company=company, code="IVA16",
             defaults={
                 "tenant": tenant, "tax": tax, "name": "IVA 16%", "rate_percent": Decimal("16.00"),
-                "valid_from": timezone.localdate(), "is_default": True,
+                "valid_from": dj_timezone.localdate(), "is_default": True,
             },
         )
         TaxRate.objects.get_or_create(
             company=company, code="IVA0",
             defaults={
                 "tenant": tenant, "tax": tax, "name": "IVA 0% / Exento", "rate_percent": Decimal("0"),
-                "valid_from": timezone.localdate(),
+                "valid_from": dj_timezone.localdate(),
             },
         )
         DocumentSeries.objects.get_or_create(

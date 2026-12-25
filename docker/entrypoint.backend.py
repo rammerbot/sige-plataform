@@ -53,6 +53,10 @@ try:
     # Genera migraciones faltantes de apps nuevas (Fase 9) sin interacción
     call_command("makemigrations", "production", "marketing", "data_imports", "integrations", "notifications", interactive=False, verbosity=1)
     call_command("migrate", interactive=False, verbosity=1)
+    settings_mod = os.environ.get("DJANGO_SETTINGS_MODULE", "")
+    if "production" in settings_mod:
+        call_command("collectstatic", interactive=False, verbosity=0, clear=False)
+        print("==> collectstatic OK", flush=True)
     print("==> Migraciones OK", flush=True)
 finally:
     release()

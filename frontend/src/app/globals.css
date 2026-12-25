@@ -3,11 +3,68 @@
 @tailwind utilities;
 
 :root {
-  --brand-primary: #EF7522;
-  --brand-text: #20272B;
+  --brand: #ef7522;
+  --ink: #20272b;
+  --surface: #f4f5f7;
+}
+
+html {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
 body {
-  color: var(--brand-text);
-  background: #ffffff;
+  color: var(--ink);
+  background: var(--surface);
+  font-feature-settings: "kern", "liga";
+}
+
+/* Cards */
+.sige-card {
+  @apply bg-white rounded-2xl border border-gray-100/80 shadow-md shadow-gray-200/60;
+}
+
+.sige-card-header {
+  @apply px-4 py-3 border-b border-gray-100 font-semibold text-sm tracking-tight text-[#20272B];
+}
+
+/* Buttons */
+.sige-btn {
+  @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold
+    transition shadow-sm active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none;
+}
+
+.sige-btn-primary {
+  @apply sige-btn bg-[#EF7522] text-white shadow-orange-200/50 hover:bg-[#d9651a] hover:shadow-md;
+}
+
+.sige-btn-dark {
+  @apply sige-btn bg-[#20272B] text-white hover:bg-black;
+}
+
+.sige-btn-ghost {
+  @apply sige-btn bg-white border border-gray-200 text-gray-700 hover:bg-gray-50 shadow-sm;
+}
+
+.sige-btn-danger {
+  @apply sige-btn bg-red-600 text-white hover:bg-red-700;
+}
+
+/* Inputs */
+.sige-input {
+  @apply w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm bg-white
+    shadow-sm focus:outline-none focus:ring-2 focus:ring-[#EF7522]/30 focus:border-[#EF7522]/50;
+}
+
+.sige-label {
+  @apply block text-xs font-bold uppercase tracking-wide text-gray-500 mb-1;
+}
+
+/* Typography helpers */
+.sige-title {
+  @apply text-lg font-bold tracking-tight text-[#20272B];
+}
+
+.sige-muted {
+  @apply text-sm text-gray-500 font-medium;
 }

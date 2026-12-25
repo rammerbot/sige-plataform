@@ -199,3 +199,10 @@ docker compose exec backend pytest tests/ -v
 
 
 © 2026 RammerBot / SIGE. Todos los derechos reservados.
+
+
+## Documentación
+
+Índice completo en [docs/README.md](docs/README.md).
+
+Inicio rápido: [docs/INSTALL.md](docs/INSTALL.md) · Producción: [docs/DEPLOY.md](docs/DEPLOY.md) · API: [docs/API.md](docs/API.md)

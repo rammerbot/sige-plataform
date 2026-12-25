@@ -69,6 +69,31 @@ class SalesService:
         if not sale.lines.exists():
             raise ValidationError("La venta no tiene líneas.")
 
+        # Políticas de empresa (V1)
+        settings = None
+        try:
+            settings = sale.company.settings
+        except Exception:
+            settings = None
+
+        if settings and getattr(settings, "require_cash_session_on_sale", False):
+            if not sale.cash_session_id:
+                raise ValidationError(
+                    "Esta empresa exige una sesión de caja abierta para confirmar la venta."
+                )
+            if sale.cash_session.status != sale.cash_session.Status.OPEN:
+                raise ValidationError("La sesión de caja no está abierta.")
+
+        max_disc = Decimal("100")
+        if settings and settings.max_line_discount_percent is not None:
+            max_disc = Decimal(str(settings.max_line_discount_percent))
+        for line in sale.lines.all():
+            if Decimal(str(line.discount_percent or 0)) > max_disc:
+                raise ValidationError(
+                    f"Descuento {line.discount_percent}% en línea supera el máximo "
+                    f"permitido ({max_disc}%)."
+                )
+
         # Recalcular totales
         subtotal = Decimal("0")
         discount_total = Decimal("0")

@@ -23,10 +23,11 @@ class PurchaseOrderLineSerializer(serializers.ModelSerializer):
 
 class PurchaseOrderSerializer(serializers.ModelSerializer):
     lines = PurchaseOrderLineSerializer(many=True, required=False)
-    supplier_name = serializers.CharField(source="supplier.legal_name", read_only=True)
+    supplier_name = serializers.CharField(source="supplier.legal_name", read_only=True, allow_null=True)
 
     class Meta:
         model = PurchaseOrder
+        extra_kwargs = {"number": {"required": False, "allow_blank": True}}
         fields = [
             "id", "company", "number", "status", "branch", "warehouse",
             "supplier", "supplier_name", "order_date", "expected_date",
@@ -53,10 +54,13 @@ class GoodsReceiptLineSerializer(serializers.ModelSerializer):
 
 
 class GoodsReceiptSerializer(serializers.ModelSerializer):
+    # number opcional: se genera en perform_create
+
     lines = GoodsReceiptLineSerializer(many=True, required=False)
 
     class Meta:
         model = GoodsReceipt
+        extra_kwargs = {"number": {"required": False, "allow_blank": True}}
         fields = [
             "id", "company", "number", "status", "purchase_order", "warehouse",
             "receipt_date", "notes", "confirmed_at", "lines", "created_at",

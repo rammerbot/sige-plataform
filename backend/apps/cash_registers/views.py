@@ -23,9 +23,11 @@ class CashSessionViewSet(CompanyScopedMixin, viewsets.ModelViewSet):
 
     def get_queryset(self):
         resolve_tenant_context(self.request)
-        return self.get_company_queryset(
-            CashSession.objects.filter(is_active=True).prefetch_related("movements")
-        )
+        qs = CashSession.objects.filter(is_active=True).prefetch_related("movements")
+        status_param = self.request.query_params.get("status")
+        if status_param:
+            qs = qs.filter(status=status_param)
+        return self.get_company_queryset(qs)
 
     def create(self, request, *args, **kwargs):
         resolve_tenant_context(request)

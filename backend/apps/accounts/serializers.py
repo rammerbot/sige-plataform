@@ -55,20 +55,33 @@ class MeSerializer(serializers.Serializer):
 
 
 class EmailTokenObtainPairSerializer(TokenObtainPairSerializer):
-    """Login con email + password. Incluye datos básicos del usuario en la respuesta."""
+    """Login con email + password. Acepta email o username en el body."""
 
-    username_field = User.USERNAME_FIELD
+    username_field = "email"
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # Asegura que el campo se llame email en el serializer
+        if "username" in self.fields and "email" not in self.fields:
+            self.fields["email"] = self.fields.pop("username")
+        self.fields.setdefault("email", self.fields.get("email"))
 
     @classmethod
     def get_token(cls, user):
         token = super().get_token(user)
         token["email"] = user.email
-        token["is_platform_admin"] = user.is_platform_admin
+        token["is_platform_admin"] = bool(getattr(user, "is_platform_admin", False))
         return token
 
     def validate(self, attrs):
+        # Normaliza: si viene username, mapear a email
+        if "email" not in attrs and "username" in attrs:
+            attrs["email"] = attrs["username"]
+        # simplejwt espera la clave = username_field
+        attrs[self.username_field] = attrs.get("email") or attrs.get(self.username_field)
         data = super().validate(attrs)
         data["user"] = UserSerializer(self.user).data
         memberships = self.user.get_memberships()
         data["memberships"] = MembershipSerializer(memberships, many=True).data
         return data
+

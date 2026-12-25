@@ -148,6 +148,17 @@ class Sale(TimeStampedModel, SoftDeleteModel, CompanyScopedModel):
         related_name="sales_as_seller",
     )
     currency = models.CharField(max_length=3, default="USD")
+    exchange_rate = models.DecimalField(
+        max_digits=18, decimal_places=6, default=Decimal("0"),
+        help_text="Tasa USD→VES aplicada (CA-10).",
+    )
+    cash_session = models.ForeignKey(
+        "cash_registers.CashSession",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="sales",
+    )
     notes = models.TextField(blank=True)
     void_reason = models.TextField(blank=True)
 
