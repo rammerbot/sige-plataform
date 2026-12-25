@@ -100,20 +100,78 @@ class FiscalDocumentViewSet(CompanyScopedMixin, viewsets.ModelViewSet):
             raise ValidationError(str(e))
         return Response(FiscalDocumentSerializer(doc).data, status=status.HTTP_201_CREATED)
 
+    def _lines_from_original(self, original):
+        """Copia líneas del documento emitido para NC/ND (formato legal completo)."""
+        lines = []
+        for ln in original.lines.all():
+            lines.append({
+                "description": ln.description or "",
+                "quantity": str(ln.quantity),
+                "unit_price": str(ln.unit_price),
+                "discount_percent": str(ln.discount_percent or 0),
+                "tax_rate_percent": str(
+                    ln.tax_rate_percent if ln.tax_rate_percent is not None else getattr(ln, "tax_rate", 0) or 0
+                ),
+                "product": str(ln.product_id) if ln.product_id else None,
+            })
+        return lines
+
+    def _resolve_series(self, company, series_id, document_type):
+        from apps.invoicing.models import DocumentSeries
+        if series_id:
+            try:
+                return DocumentSeries.objects.get(pk=series_id, company=company)
+            except DocumentSeries.DoesNotExist:
+                raise ValidationError("Serie no encontrada.")
+        series = DocumentSeries.objects.filter(
+            company=company, document_type=document_type, is_active=True
+        ).first()
+        if not series:
+            raise ValidationError(
+                f"No hay serie activa de tipo {document_type}. Configure series en fiscal o seed_demo."
+            )
+        return series
+
     @action(detail=True, methods=["post"])
     def credit_note(self, request, pk=None):
+        from apps.invoicing.models import DocumentSeries
         original = self.get_object()
         series_id = request.data.get("series")
-        lines = request.data.get("lines", [])
-        reason = request.data.get("reason", "")
-        if not series_id or not lines:
-            raise ValidationError("series y lines son requeridos.")
+        lines = request.data.get("lines") or []
+        reason = request.data.get("reason", "Nota de crédito / anulación parcial o total")
+        if not lines:
+            lines = self._lines_from_original(original)
+        if not lines:
+            raise ValidationError("El documento original no tiene líneas.")
+        series = self._resolve_series(
+            original.company, series_id, DocumentSeries.DocumentType.CREDIT_NOTE
+        )
         try:
-            series = DocumentSeries.objects.get(pk=series_id, company=original.company)
-        except DocumentSeries.DoesNotExist:
-            raise ValidationError("Serie no encontrada.")
+            doc = InvoicingService.issue_credit_note(
+                original, series, lines, reason, user=request.user
+            )
+        except Exception as e:
+            raise ValidationError(str(e))
+        return Response(FiscalDocumentSerializer(doc).data, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=["post"])
+    def debit_note(self, request, pk=None):
+        from apps.invoicing.models import DocumentSeries
+        original = self.get_object()
+        series_id = request.data.get("series")
+        lines = request.data.get("lines") or []
+        reason = request.data.get("reason", "Nota de débito / ajuste")
+        if not lines:
+            lines = self._lines_from_original(original)
+        if not lines:
+            raise ValidationError("El documento original no tiene líneas.")
+        series = self._resolve_series(
+            original.company, series_id, DocumentSeries.DocumentType.DEBIT_NOTE
+        )
         try:
-            doc = InvoicingService.issue_credit_note(original, series, lines, reason, user=request.user)
+            doc = InvoicingService.issue_debit_note(
+                original, series, lines, reason, user=request.user
+            )
         except Exception as e:
             raise ValidationError(str(e))
         return Response(FiscalDocumentSerializer(doc).data, status=status.HTTP_201_CREATED)

@@ -204,6 +204,54 @@ class InvoicingService:
 
     @classmethod
     @transaction.atomic
+
+    @classmethod
+    @transaction.atomic
+    def issue_debit_note(cls, original: FiscalDocument, series: DocumentSeries, lines_data, reason, user=None):
+        """Nota de débito referenciada al documento original (auditoría / contabilidad)."""
+        if original.status != FiscalDocument.Status.ISSUED:
+            raise ValidationError("Solo se emite ND sobre documentos emitidos.")
+        if series.document_type != DocumentSeries.DocumentType.DEBIT_NOTE:
+            # allow if series is debit or fallback if type name matches
+            if getattr(series, "document_type", "") not in (
+                DocumentSeries.DocumentType.DEBIT_NOTE,
+                "debit_note",
+            ):
+                raise ValidationError("La serie debe ser de tipo nota de débito.")
+        doc = FiscalDocument.objects.create(
+            tenant=original.tenant,
+            company=original.company,
+            series=series,
+            document_type=DocumentSeries.DocumentType.DEBIT_NOTE,
+            number="DRAFT-TMP",
+            branch=original.branch,
+            customer=original.customer,
+            issuer_tax_id=original.issuer_tax_id,
+            issuer_name=original.issuer_name,
+            issuer_address=original.issuer_address,
+            customer_tax_id=original.customer_tax_id,
+            customer_name=original.customer_name,
+            customer_address=original.customer_address,
+            related_document=original,
+            currency=original.currency,
+            exchange_rate=original.exchange_rate,
+            notes=reason or "",
+            created_by=user,
+        )
+        for i, ld in enumerate(lines_data):
+            FiscalDocumentLine.objects.create(
+                tenant=original.tenant, company=original.company, document=doc,
+                description=ld.get("description", ""),
+                quantity=ld["quantity"],
+                unit_price=ld["unit_price"],
+                discount_percent=ld.get("discount_percent", 0),
+                tax_rate_percent=ld.get("tax_rate_percent", 0),
+                product_id=ld.get("product"),
+                sort_order=i,
+            )
+        cls._recalc_document(doc)
+        return cls.issue(doc, user=user)
+
     def mark_contingency(cls, document: FiscalDocument, reason: str, user=None):
         """Pasa a modo contingencia (Spec 13.3)."""
         if document.status not in (FiscalDocument.Status.DRAFT, FiscalDocument.Status.ISSUED):

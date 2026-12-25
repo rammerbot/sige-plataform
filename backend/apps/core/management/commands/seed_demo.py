@@ -489,6 +489,13 @@ class Command(BaseCommand):
                 "prefix": "NC-", "next_number": 1, "padding": 8, "is_fiscal": True, "branch": branch,
             },
         )
+        DocumentSeries.objects.get_or_create(
+            company=company, code="ND-A",
+            defaults={
+                "tenant": tenant, "name": "Notas de débito A", "document_type": "debit_note",
+                "prefix": "ND-", "next_number": 1, "padding": 8, "is_fiscal": True, "branch": branch,
+            },
+        )
         EmissionProvider.objects.get_or_create(
             company=company, code="MANUAL",
             defaults={

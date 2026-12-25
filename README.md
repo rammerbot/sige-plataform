@@ -146,7 +146,7 @@ docker compose exec backend python manage.py createsuperuser
 
 ---
 
-**Estado actual**: Fase 4 (Compras y proveedores) implementada — proveedores, OC, recepciones→inventario, facturas.  
+**Estado actual**: **V5 Fiscal** (v0.17.0) — ventas/POS, compras, inventario, finanzas de mostrador y facturación fiscal en UI.  
 **Propietario de producto**: Familia RammerBot  
 **Desarrollado por**: NovaCode Solutions (equipo de desarrollo asignado)
 
@@ -206,3 +206,102 @@ docker compose exec backend pytest tests/ -v
 Índice completo en [docs/README.md](docs/README.md).
 
 Inicio rápido: [docs/INSTALL.md](docs/INSTALL.md) · Producción: [docs/DEPLOY.md](docs/DEPLOY.md) · API: [docs/API.md](docs/API.md)
+
+
+---
+
+
+### Formato legal para contadores y auditoría (V5.1)
+
+El PDF de cada documento fiscal (`GET /api/v1/invoicing/documents/{id}/pdf/`) incluye:
+
+1. **Emisor**: razón social, RIF, domicilio, sucursal, serie  
+2. **Tipo de documento** explícito: Factura / Nota de crédito / Nota de débito / etc.  
+3. **Número + número de control** + fecha/hora de emisión  
+4. **Receptor**: nombre, RIF/cédula, domicilio  
+5. **Moneda, tasa de cambio** y **equivalencia USD + Bs**  
+6. **Líneas** con cantidad, precio, descuento %, IVA %, total  
+7. **Desglose impositivo** por alícuota (base e impuesto)  
+8. **Documento relacionado** en NC/ND (el original no se altera)  
+9. **Motivo / observaciones** (obligatorio en correcciones)  
+10. **Pie legal + ID de sistema** para trazabilidad de auditoría  
+
+**Reglas de corrección:** tras `issued`, el documento es inmutable. Ajustes solo vía **Nota de crédito** o **Nota de débito** con serie propia (`NC-A`, `ND-A` en seed).
+
+**Devoluciones de venta** siguen el flujo comercial (`/sales/returns`); la contrapartida fiscal se documenta con NC cuando corresponda.
+
+
+
+### V6 – Reportes operativos + menú lateral
+
+**Menú lateral** agrupado en categorías:
+- Operación (POS, ventas, devoluciones, clientes, catálogo)
+- Compras e inventario
+- Finanzas
+- Fiscal y control
+- Análisis (dashboard, reportes)
+
+**Reportes** (`/reports`) pestañas:
+- Ventas (resumen dual USD/Bs, serie temporal, margen)
+- Inventario (valuación, bajo mínimo)
+- Finanzas (CxC/CxP/caja, flujo)
+- Clientes / sucursales
+
+**Export:** CSV ventas · XLSX inventario (`/reports/export/...`)
+
+
+## Estado del proyecto (actualizado)
+
+| Campo | Valor |
+|-------|-------|
+| **Versión API** | `0.17.0` |
+| **Fase / bloque** | V6 – Reportes operativos + menú categorizado |
+| **Fecha doc.** | 2026-12-25 |
+| **Stack** | Django 5.1 + DRF · Next.js 14 · PostgreSQL · Redis · Celery · Docker |
+
+### Bloques cerrados (operativos)
+
+| Bloque | Alcance UI |
+|--------|------------|
+| V1 | POS / ventas (USD+Bs, multipago, caja, devoluciones, ticket) |
+| V2 | Proveedores, OC, recepción→stock, factura proveedor, CxP |
+| V3 | Existencias, kardex, transferencias, conteo físico, alertas |
+| V4 | Caja, CxC, gastos, tesorería, CxP |
+| **V5** | Documentos fiscales desde venta, emisión, NC, PDF, series, impuestos |
+| **V6** | Reportes operativos (ventas/inventario/finanzas/clientes) + menú lateral por categorías |
+
+### Ejecución local
+
+```bash
+cp .env.example .env
+docker compose up -d --build
+docker compose exec backend python manage.py migrate
+docker compose exec backend python manage.py seed_demo
+# API  http://localhost:8000/api/v1/health/
+# Front http://localhost:3000
+# Docs  http://localhost:8000/api/docs/
+```
+
+**Demo:** `demo@sige.rammerbot.com` / `Demo1234!`  
+**Admin:** `admin@rammerbot.com` / `Admin1234!`
+
+### Dual moneda (USD + Bs)
+
+- **POS / ventas:** tasa BCV o manual; montos en ambas monedas.
+- **Fiscal (V5):** listado y detalle muestran **Total USD** y **Total Bs** usando `exchange_rate` del documento o tasa BCV de referencia.
+- **Finanzas (V4):** documentos en una moneda; equivalencia completa en formularios de caja/CxC/CxP pendiente de homogenizar (V4.1).
+
+### Rutas UI relevantes V5
+
+- `/fiscal` – documentos + crear desde venta  
+- `/fiscal/[id]` – emitir, NC, contingencia, PDF  
+- `/fiscal/series` – series y proveedores de emisión  
+- `/fiscal/taxes` – impuestos, alícuotas, categorías  
+
+### API fiscal (prefijo `/api/v1/`)
+
+- `GET/POST /invoicing/documents/` · `POST .../from_sale/` · `POST .../{id}/issue/`  
+- `POST .../{id}/credit_note/` · `POST .../{id}/contingency/` · `GET .../{id}/pdf/`  
+- `GET /invoicing/series/` · `GET /invoicing/providers/`  
+- `GET /taxes/taxes/` · `GET /taxes/tax-rates/` · `GET /taxes/fiscal-categories/`
+

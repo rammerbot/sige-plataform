@@ -1,0 +1,151 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { TopBar } from "@/components/TopBar";
+import { DataTable } from "@/components/DataTable";
+import { LoadingState, ErrorState } from "@/components/ui/PageState";
+import { useAuth } from "@/context/AuthContext";
+import { fetchReceivables, payReceivable } from "@/lib/api";
+import { getErrorMessage } from "@/lib/errors";
+import { swal } from "@/lib/swal";
+
+export default function ReceivablesPage() {
+  const { companyId } = useAuth();
+  const [rows, setRows] = useState<Record<string, unknown>[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [selected, setSelected] = useState<Record<string, unknown> | null>(null);
+  const [amount, setAmount] = useState("");
+  const [reference, setReference] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const load = () => {
+    if (!companyId) return;
+    setLoading(true);
+    setError(null);
+    fetchReceivables()
+      .then((list) =>
+        setRows(
+          (list as Record<string, unknown>[]).map((r) => ({
+            id: r.id,
+            number: r.number,
+            status: r.status,
+            balance: r.balance,
+            original: r.original_amount,
+            currency: r.currency || "USD",
+            due: r.due_date || "—",
+            customer: r.customer,
+          }))
+        )
+      )
+      .catch((e) => setError(getErrorMessage(e)))
+      .finally(() => setLoading(false));
+  };
+
+  useEffect(() => {
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [companyId]);
+
+  const onPay = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selected?.id) return;
+    const amt = parseFloat(amount || "0");
+    if (!(amt > 0)) {
+      await swal.error("Monto inválido");
+      return;
+    }
+    const ok = await swal.confirm(
+      "Cobrar CxC",
+      `Monto: ${selected.currency} ${amt}`,
+      "Registrar cobro"
+    );
+    if (!ok) return;
+    setBusy(true);
+    try {
+      await payReceivable(String(selected.id), {
+        amount: String(amt),
+        currency: selected.currency,
+        reference,
+      });
+      await swal.toast("Cobro registrado", "success");
+      setSelected(null);
+      setAmount("");
+      setReference("");
+      load();
+    } catch (err) {
+      await swal.error("Cobro fallido", getErrorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <TopBar title="Cuentas por cobrar" />
+      <div className="p-6 space-y-4 max-w-4xl">
+        <p className="text-sm font-medium text-gray-500">
+          Cobros a clientes (crédito / parcial). Clic en una fila para cobrar.
+        </p>
+        {error && <ErrorState message={error} onRetry={load} />}
+        {loading ? (
+          <LoadingState />
+        ) : (
+          <DataTable
+            columns={[
+              { key: "number", label: "Número" },
+              { key: "status", label: "Estado" },
+              { key: "original", label: "Original" },
+              { key: "balance", label: "Saldo" },
+              { key: "currency", label: "Moneda" },
+              { key: "due", label: "Vence" },
+            ]}
+            rows={rows}
+            empty="Sin cuentas por cobrar"
+            onRowClick={(row) => {
+              setSelected(row);
+              setAmount(String(row.balance || ""));
+            }}
+          />
+        )}
+        {selected && (
+          <form onSubmit={onPay} className="sige-card p-5 space-y-3">
+            <h3 className="font-bold">
+              Cobrar {String(selected.number)} · saldo {String(selected.balance)}
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="sige-label">Monto</label>
+                <input
+                  type="number"
+                  step="any"
+                  min="0.01"
+                  className="sige-input font-bold"
+                  value={amount}
+                  onChange={(e) => setAmount(e.target.value)}
+                  required
+                />
+              </div>
+              <div>
+                <label className="sige-label">Referencia</label>
+                <input
+                  className="sige-input"
+                  value={reference}
+                  onChange={(e) => setReference(e.target.value)}
+                />
+              </div>
+            </div>
+            <div className="flex gap-2">
+              <button type="submit" disabled={busy} className="sige-btn-primary">
+                {busy ? "…" : "Registrar cobro"}
+              </button>
+              <button type="button" className="sige-btn-ghost" onClick={() => setSelected(null)}>
+                Cancelar
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
+    </>
+  );
+}
