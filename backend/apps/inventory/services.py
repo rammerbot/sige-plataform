@@ -31,7 +31,7 @@ class InventoryService:
 
     @staticmethod
     def _get_or_create_balance(company, warehouse, product, variant=None):
-        balance, _ = StockBalance.objects.select_for_update().get_or_create(
+        balance, _ = StockBalance.objects.select_for_update(of=("self",)).get_or_create(
             company=company,
             tenant=company.tenant,
             warehouse=warehouse,
@@ -63,7 +63,7 @@ class InventoryService:
         if document.status == StockDocument.STATUS_CANCELLED:
             raise ValidationError("No se puede confirmar un documento anulado.")
 
-        document = StockDocument.objects.select_for_update().get(pk=document.pk)
+        document = StockDocument.objects.select_for_update(of=("self",)).get(pk=document.pk)
         lines = list(document.lines.select_related("product", "variant"))
         if not lines:
             raise ValidationError("El documento no tiene líneas.")
@@ -345,7 +345,7 @@ class InventoryService:
         """
         from datetime import date
 
-        transfer = StockTransfer.objects.select_for_update().get(pk=transfer.pk)
+        transfer = StockTransfer.objects.select_for_update(of=("self",)).get(pk=transfer.pk)
         if transfer.status not in (StockTransfer.STATUS_DRAFT,):
             raise ValidationError("Solo se pueden confirmar transferencias en borrador.")
 

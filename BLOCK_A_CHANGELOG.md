@@ -1,0 +1,301 @@
+# BLOQUE A – Changelog de cambios aplicados
+**Proyecto:** SIGE (Sistema Integral de Gestión Empresarial)  
+**Versión base:** v0.21.0-v10  
+**Fecha:** 2026-12-25  
+**Alcance:** Puntos 1–8 del Bloque A (producción)
+
+---
+
+## Punto 1 – Enforcement estricto de límites de plan
+**Archivo nuevo:** `backend/apps/subscriptions/plan_enforcement.py`
+
+### Qué se resolvió
+- Servicio central `PlanEnforcementService` que obtiene límites desde el plan activo del tenant.
+- Validaciones atómicas antes de crear:
+  - Empresas (`assert_can_create_company`)
+  - Sucursales (`assert_can_create_branch`)
+  - Almacenes (`assert_can_create_warehouse`)
+  - Usuarios (`assert_can_add_user`)
+  - Cajas (`assert_can_create_cash_register`)
+- Control de módulos permitidos (`assert_module_allowed`) – POS, producción, reportes avanzados, API.
+- Defaults seguros (plan Básico) cuando no hay suscripción activa.
+- Método `get_usage_summary` para dashboard de uso vs límites (upgrade).
+
+### Cómo integrarlo
+Llamar a los `assert_*` desde los serializers/views de creación y desde señales `pre_save`/`pre_create`.  
+Ejemplo en `BranchSerializer.create`:
+```python
+PlanEnforcementService.assert_can_create_branch(company)
+```
+
+---
+
+## Punto 2 – POS nativo endurecido
+**Archivo nuevo:** `frontend/src/app/(app)/pos/page.tsx`
+
+### Qué se resolvió
+- Pantalla dedicada `/pos` (ya no solo `/sales/new`).
+- Input de código de barras con focus persistente + Enter.
+- Atajos de teclado:
+  - **F2** → focus código
+  - **F4** → cobrar
+  - **F8** → limpiar carrito
+  - **Escape** → limpiar status
+- Carrito con cantidad editable, totales (subtotal, IVA, total).
+- Diseño orientado a terminal (header naranja corporativo, layout de dos columnas).
+- Contrato listo para conectar con `POST /api/v1/sales/` + `SalesService.confirm_sale`.
+
+### Pendiente de conexión
+- Búsqueda real por barcode/SKU vía API.
+- Selección de caja/sesión abierta.
+- Pago multi-método / multi-moneda en UI.
+- Impresión de ticket.
+
+---
+
+## Punto 3 – Permisos fail-closed (sin modo “no disruptivo”)
+**Archivo nuevo:** `backend/apps/permissions/enforcement.py`
+
+### Qué se resolvió
+- Clase DRF `StrictPermission`: si la vista no declara `required_permissions` → **denegado**.
+- Decorador `@require_permissions("sales.create", ...)`.
+- Helper `assert_permission(user, code)` para servicios de negocio.
+- Carga de `permission_codes` desde memberships del tenant/company actual.
+- Platform admin / superuser siempre autorizado.
+- Catálogo canónico de permisos (`PERMISSION_CATALOG`) alineado con la especificación.
+
+### Cambio de comportamiento
+Antes: si no había códigos, se permitía (modo no disruptivo).  
+Ahora: **fail-closed**. Las vistas públicas deben usar `AllowAny` explícitamente.
+
+---
+
+## Punto 4 – Flujo completo de caja + aprobación + auditoría
+**Archivo nuevo:** `backend/apps/cash_registers/services.py`
+
+### Qué se resolvió
+- `open_session`: apertura multi-moneda, bloqueo de doble sesión abierta.
+- `close_session`: cálculo de esperado vs contado, registro de diferencias, estado `PENDING_APPROVAL` cuando hay diferencia ≠ 0.
+- `approve_closing`: aprobación por supervisor (`cash.approve_diff`).
+- Auditoría inalterable en cada evento (`cash.session.open|close|close_pending|approve`) vía `AuditLog`.
+- Uso de `select_for_update` en cierre.
+
+### Modelos esperados (si no existen, crear)
+- `CashSession` con estados: OPEN, PENDING_APPROVAL, CLOSED
+- `CashSessionOpening`, `CashSessionClosing`
+- `CashMovement`
+
+---
+
+## Punto 5 – Motor fiscal + preparación 2027
+**Archivo nuevo:** `backend/apps/invoicing/fiscal_engine.py`
+
+### Qué se resolvió
+- Emisión atómica con numeración de serie (`select_for_update`).
+- Número de control generado (algoritmo provisional, listo para reemplazar por el oficial 2027).
+- Snapshot inmutable del emisor y del cliente en el documento.
+- `issue_credit_note` / `issue_debit_note` como único mecanismo de corrección.
+- Soporte de documento de contingencia (`is_contingency`).
+- Auditoría de emisión.
+
+### Nota legal
+La emisión electrónica real y el algoritmo definitivo de control deben validarse con asesoría tributaria antes de producción bajo el régimen SNAT/2026/00093 (vigencia 19-abr-2027).
+
+---
+
+## Punto 6 – Pruebas de concurrencia
+**Archivo nuevo:** `backend/tests/test_concurrency_block_a.py`
+
+### Qué se resolvió
+- Esqueleto de tests de concurrencia con `TransactionTestCase` + `ThreadPoolExecutor`.
+- Casos definidos:
+  - Descuento concurrente de stock (solo N unidades disponibles).
+  - Doble apertura de sesión de caja (solo una debe lograrlo).
+  - Confirmación idempotente de venta.
+- Listos para conectar con `InventoryService` y `CashRegisterService` cuando el seed de test esté disponible.
+
+### Ejecución
+```bash
+pytest backend/tests/test_concurrency_block_a.py -v --tb=short
+```
+
+---
+
+## Punto 7 – Hardening de seguridad
+**Archivo nuevo:** `backend/apps/security/hardening.py`
+
+### Qué se resolvió
+- Throttles DRF: `LoginRateThrottle` (10/min), `BurstRateThrottle` (60/min), `SustainedRateThrottle` (1000/day).
+- Middleware `SecurityHeadersMiddleware` (X-Content-Type-Options, X-Frame-Options, HSTS, Referrer-Policy, Permissions-Policy).
+- Decorador `@audit_access` para endpoints sensibles.
+- Helper de rotación de secrets + hash de valores sensibles para logs.
+- Configuración lista para `settings.py` / `REST_FRAMEWORK`.
+
+---
+
+## Punto 8 – Documentación de despliegue + backup + recovery + monitoreo
+**Archivo nuevo:** `docs/DEPLOY_BLOCK_A.md`
+
+### Qué se resolvió
+- Guía de despliegue con Docker Compose de producción.
+- Script de backup diario de PostgreSQL + retención 14 días.
+- Procedimiento de recovery (`pg_restore`).
+- Integración Sentry (Django + Celery).
+- Checklist pre-producción.
+- Healthchecks y comandos de operación.
+
+---
+
+## Cómo aplicar estos cambios al repositorio original
+
+1. Copiar los archivos nuevos a las rutas correspondientes dentro de `sige-platform/`.
+2. Registrar `apps.security` en `INSTALLED_APPS` si se usa el middleware.
+3. Añadir throttles en `REST_FRAMEWORK`.
+4. Conectar `PlanEnforcementService` en los create de Branch/Warehouse/User/Company/CashRegister.
+5. Cambiar las vistas a `StrictPermission` + `required_permissions = [...]`.
+6. Añadir la ruta frontend `/pos` en el router de Next.js.
+7. Ejecutar migraciones si se agregan campos nuevos a CashSession / FiscalDocument.
+8. Correr la suite de tests.
+
+---
+
+## Estado post-Bloque A (estimado)
+
+| Área | Antes | Después |
+|------|-------|---------|
+| Plan enforcement | Parcial | Estricto |
+| POS nativo | Solo sales/new | UI dedicada + atajos |
+| Permisos | Soft / no disruptivo | Fail-closed |
+| Caja | Básica | Apertura/cierre + aprobación + auditoría |
+| Fiscal | Configurable | Motor + NC/ND + control number |
+| Concurrencia | Sin tests dedicados | Esqueleto de tests de carga |
+| Seguridad | Básica | Rate limit + headers + audit access |
+| Ops docs | Parcial | Deploy + backup + recovery + Sentry |
+
+**Nuevo porcentaje estimado del núcleo operativo:** ~78–82%  
+**Listo para piloto controlado tras integración y pruebas E2E:** sí (con las integraciones pendientes listadas arriba).
+
+---
+
+## Hardening – Flujo atómico de ventas (post Block A)
+
+**Archivo modificado:** `backend/apps/sales/services.py`
+
+### Qué se reforzó
+
+1. **Transacción atómica única** (`@transaction.atomic` + `select_for_update` sobre la venta).
+2. **Idempotencia**: si la venta ya está `CONFIRMED`, se retorna sin side-effects.
+3. **Costo histórico (RB-008)**: al confirmar se captura `avg_cost` del `StockBalance` y se guarda en cada `SaleLine.unit_cost`.
+4. **Inventario**: se crea `StockDocument` tipo SALE y se aplica vía `InventoryService.apply_document` (con `select_for_update` interno). Servicios/no inventariables no mueven stock.
+5. **Caja**: por cada `SalePayment` se genera `CashMovement` (`SALE_CASH` o `SALE_OTHER`) y se actualiza `expected_cash` de la sesión abierta.
+6. **CxC**: si `amount_due > 0` se crea automáticamente la cuenta por cobrar.
+7. **Comisión**: una sola ruta, sin duplicados (`CommissionEntry` por venta+vendedor).
+8. **Documento fiscal**: parámetro opcional `create_fiscal_draft` para generar borrador de factura.
+9. **Auditoría**: registro de `sale.confirm` y `sale.void`.
+10. **`register_payment`**: actualiza caja + aplica abono a CxC existente.
+11. **`void_sale`**: reingresa inventario, registra refund en caja, cierra CxC, conserva documento original.
+12. **`confirm_return`**: reingresa stock (si `restock=True`), actualiza `quantity_returned`, cambia estado de la venta a `RETURNED` / `PARTIALLY_RETURNED`.
+
+### Orden de la operación confirm_sale
+Validaciones → totales + costo histórico → documento inventario → movimientos caja → estado pago → CxC → comisión → documento fiscal (opc.) → persistencia → auditoría.
+
+Si cualquier paso falla, **toda la transacción se revierte**.
+
+---
+
+## Hardening – Flujo atómico de compras (post Block A)
+
+**Archivos modificados:**
+- `backend/apps/purchasing/services.py`
+- `backend/apps/payables/services.py`
+
+### Flujo completo endurecido
+
+```
+OC (borrador)
+  → approve_order
+  → send_order (opcional)
+  → confirm_receipt          # inventario atómico + costos adicionales
+  → post_supplier_invoice    # genera CxP si crédito / pago tesorería si contado
+  → register_invoice_payment # abono a factura + CxP + tesorería (sin duplicar)
+```
+
+### Qué se reforzó
+
+1. **confirm_receipt**
+   - `select_for_update` en recepción y líneas de OC
+   - Validación de cantidad pendiente
+   - StockDocument TYPE_PURCHASE_RECEIPT + apply_document
+   - Distribución de costos adicionales (spec 10.5)
+   - Actualización de estado OC (parcial / recibida)
+   - Idempotente + auditoría
+
+2. **post_supplier_invoice**
+   - Contado → marca pagada + salida de tesorería (si hay cuenta)
+   - Crédito → crea AccountPayable vía PayableService (sin duplicar)
+   - Idempotente
+
+3. **register_invoice_payment** (nuevo)
+   - Actualiza amount_paid / payment_status de la factura
+   - Aplica abono a CxP vinculada
+   - Una sola salida financiera (evita doble contabilización RB-011)
+   - Auditoría
+
+4. **void_receipt** (nuevo)
+   - Reverso de inventario (devolución a proveedor)
+   - Revierte quantity_received en OC
+   - Conserva documento original
+
+5. **PayableService**
+   - create_from_invoice idempotente
+   - apply_payment con select_for_update y bloqueo de estado
+
+### Reglas respetadas
+- CA-04, RB-002, RB-005, RB-006, RB-011, Spec §10.2–10.5, §16, §32.1
+
+---
+
+## Hardening – Cierre de caja robusto + Front (post Block A)
+
+**Backend**
+- `backend/apps/cash_registers/services.py` – reescrito
+  - open_session con lock y auditoría
+  - add_movement con validación de tipos y expected_cash
+  - recalculate_expected (fuente de verdad al cerrar)
+  - session_summary para UI
+  - close_session: recalcula esperado, diferencia, exige motivo si ≠ 0, auditoría
+  - approve_session: solo CLOSED, notas, auditoría
+  - reject_close: reabre sesión, limpia conteo, exige motivo
+- `serializers.py` – summary, nombres de usuarios, displays
+- `views.py` – actions summary, close, approve, reject
+
+**Frontend**
+- `src/app/(app)/cash/page.tsx` – UI completa de apertura, movimientos, cierre con preview de diferencia, aprobación y rechazo
+- `src/components/ui/ConfirmDialog.tsx` – soporta children y confirmDisabled
+- `src/app/(app)/pos/page.tsx` – integrado con createSale/confirmSale/pagos y sesión de caja abierta
+- `src/lib/api.ts` – rejectCashSession, fetchCashSessionSummary, approve con payload
+
+### Flujo de caja
+open → movements (ventas POS generan SALE_CASH/SALE_OTHER) → close (motivo si hay diferencia) → approve | reject
+
+---
+
+## Bloque A punto 4 – Aislamiento multi-tenant + fix FOR UPDATE + stock POS
+
+### Bug fix crítico
+- **FOR UPDATE cannot be applied to the nullable side of an outer join**
+  - Causa: `select_for_update()` + `select_related()` sobre FKs `null=True`
+    (cash_session, seller, channel, variant, …).
+  - Fix: `select_for_update(of=("self",))` y carga de relaciones en un segundo query.
+  - Aplicado en: sales, inventory, purchasing, cash_registers, payables.
+
+### Validación de stock
+- Backend `SalesService._validate_stock_availability` antes de side-effects en `confirm_sale`.
+- Frontend POS: pre-check con `fetchStockBalances` antes de crear/confirmar la venta.
+
+### Aislamiento
+- Cash viewsets migrados a `CompanyScopedMixin`.
+- Tests ampliados en `tests/test_isolation.py`:
+  - ventas (list + confirm cross-company)
+  - inventario (balances)
+  - caja (sessions)

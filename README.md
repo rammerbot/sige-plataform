@@ -372,3 +372,20 @@ docker compose exec backend python manage.py seed_demo
 - `GET /invoicing/series/` · `GET /invoicing/providers/`  
 - `GET /taxes/taxes/` · `GET /taxes/tax-rates/` · `GET /taxes/fiscal-categories/`
 
+
+---
+
+## Actualización Bloque A (v0.22.0) – 2026-12-25
+
+Se integraron las mejoras de producción del **Bloque A**:
+
+1. **Plan enforcement estricto** → `apps/subscriptions/plan_enforcement.py`
+2. **POS nativo** → `/pos` (atajos F2/F4/F8 + barcode)
+3. **Permisos fail-closed** → `apps/permissions/enforcement.py`
+4. **Caja completa** → `apps/cash_registers/services_enhanced.py` (apertura/cierre + aprobación + auditoría)
+5. **Motor fiscal** → `apps/invoicing/fiscal_engine.py` (NC/ND + control number)
+6. **Tests de concurrencia** → `tests/test_concurrency_block_a.py`
+7. **Security hardening** → `apps/security/hardening.py` (rate limit + headers + audit)
+8. **Ops docs** → `docs/DEPLOY_BLOCK_A.md`
+
+Ver detalle completo en `BLOCK_A_CHANGELOG.md`.

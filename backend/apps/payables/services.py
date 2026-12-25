@@ -1,3 +1,6 @@
+"""
+Servicios de Cuentas por Pagar – Spec §16 / RB-011 / CA-04.
+"""
 import uuid
 from decimal import Decimal
 from datetime import timedelta
@@ -11,13 +14,29 @@ class PayableService:
     @classmethod
     @transaction.atomic
     def create_from_invoice(cls, invoice, user=None, branch=None, credit_days=0):
-        total = Decimal(invoice.total or 0)
-        paid = Decimal(getattr(invoice, "amount_paid", 0) or 0)
+        """
+        Crea AccountPayable a partir de una factura de proveedor.
+        Idempotente: si ya existe CxP para la factura, la retorna.
+        """
+        existing = AccountPayable.objects.filter(supplier_invoice=invoice).first()
+        if existing:
+            return existing
+
+        total = Decimal(str(invoice.total or 0))
+        paid = Decimal(str(getattr(invoice, "amount_paid", 0) or 0))
         balance = total - paid
         if balance <= 0:
             return None
-        issue = getattr(invoice, "invoice_date", None) or timezone.localdate()
-        due = issue + timedelta(days=credit_days)
+
+        issue = (
+            getattr(invoice, "issue_date", None)
+            or getattr(invoice, "invoice_date", None)
+            or timezone.localdate()
+        )
+        due = getattr(invoice, "due_date", None)
+        if not due:
+            due = issue + timedelta(days=int(credit_days or 0))
+
         ap = AccountPayable.objects.create(
             tenant=invoice.tenant,
             company=invoice.company,
@@ -38,17 +57,44 @@ class PayableService:
 
     @classmethod
     @transaction.atomic
-    def apply_payment(cls, payable, amount, payment_date=None, currency=None, exchange_rate=None,
-                      financial_account=None, reference="", notes="", user=None):
-        if payable.status in (AccountPayable.Status.PAID, AccountPayable.Status.CANCELLED):
+    def apply_payment(
+        cls,
+        payable,
+        amount,
+        payment_date=None,
+        currency=None,
+        exchange_rate=None,
+        financial_account=None,
+        reference="",
+        notes="",
+        user=None,
+    ):
+        """
+        Aplica un pago a una CxP.
+        Actualiza balance/status y registra movimiento de tesorería
+        (una sola vez) si se indica financial_account.
+        """
+        payable = AccountPayable.objects.select_for_update(of=("self",)).get(pk=payable.pk)
+
+        if payable.status in (
+            AccountPayable.Status.PAID,
+            AccountPayable.Status.CANCELLED,
+        ):
             raise ValidationError("La cuenta por pagar ya está cerrada.")
-        amount = Decimal(amount)
+
+        amount = Decimal(str(amount))
+        if amount <= 0:
+            raise ValidationError("El monto debe ser mayor que cero.")
+
         currency = currency or payable.currency
-        applied = amount if (currency == payable.currency or not exchange_rate) else (
-            amount * Decimal(exchange_rate)
-        ).quantize(Decimal("0.0001"))
+        if currency == payable.currency or not exchange_rate:
+            applied = amount
+        else:
+            applied = (amount * Decimal(str(exchange_rate))).quantize(Decimal("0.0001"))
+
         if applied > payable.balance:
             applied = payable.balance
+
         payment = PayablePayment.objects.create(
             tenant=payable.tenant,
             company=payable.company,
@@ -63,17 +109,22 @@ class PayableService:
             notes=notes or "",
             created_by=user,
         )
-        payable.amount_paid += applied
-        payable.balance = payable.original_amount - payable.amount_paid
+
+        payable.amount_paid = Decimal(str(payable.amount_paid or 0)) + applied
+        payable.balance = Decimal(str(payable.original_amount)) - payable.amount_paid
         if payable.balance <= 0:
             payable.balance = Decimal("0")
             payable.status = AccountPayable.Status.PAID
         else:
             payable.status = AccountPayable.Status.PARTIAL
-        payable.save()
+        payable.save(
+            update_fields=["amount_paid", "balance", "status", "updated_at"]
+        )
+
         if financial_account:
             from apps.treasury.services import TreasuryService
             from apps.treasury.models import FinancialMovement
+
             TreasuryService.post_movement(
                 account=financial_account,
                 movement_type=FinancialMovement.MovementType.PAYMENT,
@@ -85,4 +136,5 @@ class PayableService:
                 notes=f"Pago CxP {payable.number}",
                 user=user,
             )
+
         return payment
