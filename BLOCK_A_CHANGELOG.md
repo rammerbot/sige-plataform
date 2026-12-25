@@ -460,3 +460,24 @@ open → counting → review → approved | cancelled
 - `cancel` bloqueado si approved
 - `GET .../summary/` métricas de conteo
 - Viewsets duplicados eliminados en inventory/views.py
+
+---
+
+## Bloque A punto 13 – Devoluciones y anulaciones con reversión total
+
+### Anulación (`void_sale`)
+- Motivo obligatorio; idempotente si ya VOIDED
+- Reingreso inventario de cantidades no devueltas
+- Reembolso caja (sesión abierta)
+- CxC written_off
+- Comisiones eliminadas
+- NC borrador fiscal referenciando documento original
+- `void_reason` + `voided_at` + auditoría
+
+### Devolución (`confirm_return`)
+- Valida cantidades ≤ pendientes
+- Restock opcional con documento TYPE_RETURN_CUSTOMER
+- Reembolso proporcional si resolution=refund
+- Ajuste CxC y comisión prorrateada
+- NC borrador si resolution=credit_note
+- Estados RETURNED / PARTIALLY_RETURNED

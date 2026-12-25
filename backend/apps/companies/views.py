@@ -41,13 +41,19 @@ class CompanyViewSet(viewsets.ReadOnlyModelViewSet):
         return qs.filter(Q(id__in=company_ids) | Q(tenant_id__in=tenant_ids))
 
     @action(detail=True, methods=["get", "patch"], url_path="settings")
-    def settings(self, request, id=None):
-        """Lectura/actualización de CompanySettings (V10)."""
+    def company_settings(self, request, id=None):
+        """
+        Lectura/actualización de CompanySettings.
+        El método NO se llama `settings` porque sombrearía APIView.settings (DRF).
+        """
         company = self.get_object()
-        settings, _ = CompanySettings.objects.get_or_create(company=company)
+        company_settings, _ = CompanySettings.objects.get_or_create(
+            company=company,
+            defaults={"tenant": company.tenant},
+        )
         if request.method == "GET":
-            return Response(CompanySettingsSerializer(settings).data)
-        ser = CompanySettingsSerializer(settings, data=request.data, partial=True)
+            return Response(CompanySettingsSerializer(company_settings).data)
+        ser = CompanySettingsSerializer(company_settings, data=request.data, partial=True)
         ser.is_valid(raise_exception=True)
         ser.save()
-        return Response(CompanySettingsSerializer(settings).data)
+        return Response(CompanySettingsSerializer(company_settings).data)

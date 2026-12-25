@@ -576,58 +576,90 @@ class SalesService:
     @transaction.atomic
     def void_sale(cls, sale: Sale, reason: str, user=None):
         """
-        Anula una venta confirmada:
-          - Reingresa inventario
-          - Revierte movimientos de caja
-          - Cierra CxC
-          - Conserva el documento original (RB-005 / RB-006)
+        Anulación total de venta confirmada (RB-005 / RB-006 / CA devoluciones):
+          - Documento correctivo de inventario (reingreso de lo no devuelto)
+          - Reembolso de caja si la sesión sigue abierta
+          - CxC written_off
+          - Comisión revertida
+          - Documento fiscal correctivo (borrador NC) si hubo emisión
+          - Venta → VOIDED (inmutable el historial original)
         """
-        sale = Sale.objects.select_for_update(of=("self",)).get(pk=sale.pk)
+        if not (reason or "").strip():
+            raise ValidationError("El motivo de anulación es obligatorio.")
 
-        if sale.status != Sale.Status.CONFIRMED:
-            raise ValidationError("Solo se anulan ventas confirmadas.")
-
-        doc = StockDocument.objects.create(
-            company=sale.company,
-            tenant=sale.tenant,
-            branch=sale.branch,
-            warehouse=sale.warehouse,
-            document_type=StockDocument.TYPE_RETURN_CUSTOMER,
-            number=f"ANV-{uuid.uuid4().hex[:12]}",
-            document_date=date.today(),
-            status=StockDocument.STATUS_DRAFT,
-            notes=f"Anulación venta {sale.number}: {reason}",
-            reference=str(sale.id),
-            created_by=user,
+        sale = (
+            Sale.objects.select_for_update(of=("self",))
+            .prefetch_related("lines", "payments")
+            .get(pk=sale.pk)
         )
-        for line in sale.lines.all():
-            remaining = line.quantity - (line.quantity_returned or Decimal("0"))
-            if remaining <= 0:
-                continue
-            if not getattr(line.product, "is_inventoriable", True):
-                continue
-            StockDocumentLine.objects.create(
-                document=doc,
+
+        if sale.status == Sale.Status.VOIDED:
+            return sale  # idempotente
+
+        if sale.status not in (
+            Sale.Status.CONFIRMED,
+            Sale.Status.PARTIALLY_RETURNED,
+        ):
+            raise ValidationError(
+                f"Solo se anulan ventas confirmadas o con devolución parcial "
+                f"(actual={sale.status})."
+            )
+
+        reason = reason.strip()
+        now = timezone.now()
+
+        # --- Inventario: reingresar cantidades aún no devueltas ---
+        if sale.warehouse_id:
+            doc = StockDocument.objects.create(
                 company=sale.company,
                 tenant=sale.tenant,
-                product=line.product,
-                variant=line.variant,
-                quantity=remaining,
-                unit_cost=line.unit_cost or Decimal("0"),
+                branch=sale.branch,
+                warehouse=sale.warehouse,
+                document_type=StockDocument.TYPE_RETURN_CUSTOMER,
+                number=f"ANV-{uuid.uuid4().hex[:12]}",
+                document_date=date.today(),
+                status=StockDocument.STATUS_DRAFT,
+                reason=f"Anulación venta {sale.number}",
+                notes=f"Anulación venta {sale.number}: {reason}",
+                reference=str(sale.id),
+                created_by=user,
             )
-        if doc.lines.exists():
-            InventoryService.apply_document(doc, user=user)
+            for line in sale.lines.all():
+                remaining = Decimal(str(line.quantity or 0)) - Decimal(
+                    str(line.quantity_returned or 0)
+                )
+                if remaining <= 0:
+                    continue
+                if not getattr(line.product, "is_inventoriable", True):
+                    continue
+                StockDocumentLine.objects.create(
+                    document=doc,
+                    company=sale.company,
+                    tenant=sale.tenant,
+                    product=line.product,
+                    variant=line.variant,
+                    quantity=remaining,
+                    unit_cost=line.unit_cost or Decimal("0"),
+                    notes=f"sale_line={line.id}",
+                )
+                line.quantity_returned = line.quantity
+                line.save(update_fields=["quantity_returned", "updated_at"])
+            if doc.lines.exists():
+                InventoryService.apply_document(doc, user=user)
 
-        if sale.cash_session_id and sale.amount_paid > 0:
+        # --- Caja: reembolso del monto pagado ---
+        paid = Decimal(str(sale.amount_paid or 0))
+        if sale.cash_session_id and paid > 0:
             try:
                 from apps.cash_registers.services import CashRegisterService
                 from apps.cash_registers.models import CashMovement
+
                 session = sale.cash_session
-                if session.status == session.Status.OPEN:
+                if session and session.status == session.Status.OPEN:
                     CashRegisterService.add_movement(
                         session=session,
                         movement_type=CashMovement.MovementType.REFUND,
-                        amount=sale.amount_paid,
+                        amount=paid,
                         user=user,
                         reference=sale.number,
                         notes=f"Anulación venta {sale.number}: {reason}",
@@ -636,21 +668,44 @@ class SalesService:
             except Exception:
                 pass
 
+        # --- CxC ---
         try:
             from apps.receivables.models import AccountReceivable
+
             AccountReceivable.objects.filter(sale=sale).exclude(
                 status__in=["paid", "written_off", "PAID", "WRITTEN_OFF"]
             ).update(status="written_off", balance=Decimal("0"))
         except Exception:
             pass
 
+        # --- Comisiones ---
+        try:
+            CommissionEntry.objects.filter(sale=sale).delete()
+        except Exception:
+            pass
+
+        # --- Documento fiscal correctivo (borrador NC) ---
+        try:
+            cls._create_corrective_fiscal(
+                sale=sale,
+                user=user,
+                reason=reason,
+                doc_kind="void",
+            )
+        except Exception:
+            pass
+
         sale.status = Sale.Status.VOIDED
-        sale.notes = (sale.notes or "") + f"\n[ANULADA] {reason}"
+        sale.void_reason = reason
+        sale.voided_at = now
+        # Monto cobrado se revirtió en caja; dejamos registro histórico de pagos
+        sale.notes = ((sale.notes or "") + f"\n[ANULADA] {reason}").strip()
         sale.updated_by = user
-        sale.save(update_fields=["status", "notes", "updated_by", "updated_at"])
+        sale.save()
 
         try:
             from apps.audit.services import AuditService
+
             AuditService.log(
                 company=sale.company,
                 user=user,
@@ -665,44 +720,173 @@ class SalesService:
         return sale
 
     @classmethod
+    def _create_corrective_fiscal(cls, *, sale, user, reason, doc_kind="void"):
+        """
+        Genera borrador de nota de crédito / anulación referenciando
+        el documento fiscal original de la venta (si existe).
+        """
+        from apps.invoicing.models import FiscalDocument, DocumentSeries
+
+        original = (
+            FiscalDocument.objects.filter(sale=sale, company=sale.company)
+            .exclude(status=FiscalDocument.Status.CANCELLED)
+            .order_by("-created_at")
+            .first()
+        )
+        if not original:
+            return None
+
+        series = (
+            DocumentSeries.objects.filter(
+                company=sale.company,
+                document_type=DocumentSeries.DocumentType.CREDIT_NOTE,
+                is_active=True,
+            ).first()
+            or DocumentSeries.objects.filter(
+                company=sale.company,
+                is_active=True,
+            ).first()
+        )
+        if not series:
+            return None
+
+        number = f"NC-DRAFT-{sale.number}"[:40]
+        # Evitar colisión de unique (company, series, number)
+        if FiscalDocument.objects.filter(
+            company=sale.company, series=series, number=number
+        ).exists():
+            number = f"NC-DRAFT-{sale.number}-{uuid.uuid4().hex[:6]}"[:40]
+
+        nc = FiscalDocument.objects.create(
+            tenant=sale.company.tenant,
+            company=sale.company,
+            series=series,
+            document_type=DocumentSeries.DocumentType.CREDIT_NOTE,
+            number=number,
+            status=FiscalDocument.Status.DRAFT,
+            branch=sale.branch or original.branch,
+            customer=sale.customer or original.customer,
+            sale=sale,
+            related_document=original,
+            issuer_tax_id=original.issuer_tax_id,
+            issuer_name=original.issuer_name,
+            issuer_address=original.issuer_address or "",
+            customer_tax_id=original.customer_tax_id or "",
+            customer_name=original.customer_name or "",
+            customer_address=original.customer_address or "",
+            currency=getattr(sale, "currency", None) or original.currency or "VES",
+            subtotal=sale.subtotal or original.subtotal,
+            tax_total=sale.tax_total or original.tax_total,
+            total=sale.total or original.total,
+            notes=f"Correctivo ({doc_kind}) venta {sale.number}: {reason}",
+        )
+        try:
+            from apps.invoicing.models import FiscalDocumentEvent
+
+            FiscalDocumentEvent.objects.create(
+                tenant=sale.company.tenant,
+                company=sale.company,
+                document=nc,
+                event_type=FiscalDocumentEvent.EventType.CREATED,
+                message=f"Borrador correctivo por {doc_kind}",
+                user=user,
+            )
+        except Exception:
+            pass
+        return nc
+
+    @classmethod
     @transaction.atomic
     def confirm_return(cls, sales_return: SalesReturn, user=None):
         """
-        Confirma una devolución parcial/total:
-          - Reingresa stock si restock=True
-          - Actualiza quantity_returned en las líneas de la venta original
+        Confirma devolución parcial/total con reversión proporcional:
+          - Valida cantidades vs pendientes
+          - Reingreso de stock si restock=True
+          - Reembolso de caja proporcional (resolution=refund)
+          - Ajuste de CxC / amount_paid / amount_due
+          - Prorrateo de comisión
+          - NC borrador si resolution=credit_note
+          - Estado de venta RETURNED / PARTIALLY_RETURNED
         """
         sales_return = (
             SalesReturn.objects.select_for_update(of=("self",))
             .select_related("sale", "warehouse")
-            .prefetch_related("lines")
+            .prefetch_related("lines", "lines__sale_line", "lines__product")
             .get(pk=sales_return.pk)
         )
+
+        if sales_return.status == SalesReturn.Status.CONFIRMED:
+            return sales_return  # idempotente
 
         if sales_return.status != SalesReturn.Status.DRAFT:
             raise ValidationError("Solo se confirman devoluciones en borrador.")
 
         sale = Sale.objects.select_for_update(of=("self",)).get(pk=sales_return.sale_id)
+        if sale.status not in (
+            Sale.Status.CONFIRMED,
+            Sale.Status.PARTIALLY_RETURNED,
+        ):
+            raise ValidationError(
+                f"La venta no admite devoluciones en estado {sale.status}."
+            )
 
-        if sales_return.restock:
+        rlines = list(sales_return.lines.all())
+        if not rlines:
+            raise ValidationError("La devolución no tiene líneas.")
+
+        # Validar cantidades
+        return_total = Decimal("0")
+        for rline in rlines:
+            sale_line = rline.sale_line
+            if sale_line.sale_id != sale.id:
+                raise ValidationError("Línea de devolución no pertenece a la venta.")
+            remaining = Decimal(str(sale_line.quantity)) - Decimal(
+                str(sale_line.quantity_returned or 0)
+            )
+            qty = Decimal(str(rline.quantity))
+            if qty > remaining:
+                raise ValidationError(
+                    f"Cantidad a devolver ({qty}) supera pendiente ({remaining}) "
+                    f"en {getattr(rline.product, 'sku', rline.product_id)}."
+                )
+            line_total = Decimal(str(rline.line_total or 0))
+            if line_total <= 0:
+                # recalcular
+                unit = Decimal(str(rline.unit_price or sale_line.unit_price or 0))
+                tax = Decimal(str(getattr(sale_line, "tax_rate", 0) or 0))
+                base = qty * unit
+                line_total = (base * (1 + tax / Decimal("100"))).quantize(Decimal("0.0001"))
+                rline.line_total = line_total
+                rline.save(update_fields=["line_total", "updated_at"])
+            return_total += line_total
+
+        sales_return.total = return_total.quantize(Decimal("0.0001"))
+        sales_return.save(update_fields=["total", "updated_at"])
+
+        # --- Inventario ---
+        if sales_return.restock and sales_return.warehouse_id:
             doc = StockDocument.objects.create(
                 company=sales_return.company,
                 tenant=sales_return.tenant,
                 branch=sale.branch,
                 warehouse=sales_return.warehouse,
                 document_type=StockDocument.TYPE_RETURN_CUSTOMER,
-                number=f"DEV-{sales_return.number}",
+                number=f"DEV-{uuid.uuid4().hex[:12]}",
                 document_date=date.today(),
                 status=StockDocument.STATUS_DRAFT,
+                reason=f"Devolución {sales_return.number}",
                 notes=f"Devolución {sales_return.number} de venta {sale.number}",
                 reference=str(sales_return.id),
                 created_by=user,
             )
-            for rline in sales_return.lines.all():
-                orig_line = sale.lines.filter(
-                    product=rline.product, variant=rline.variant
-                ).first()
-                unit_cost = orig_line.unit_cost if orig_line else Decimal("0")
+            for rline in rlines:
+                if not getattr(rline.product, "is_inventoriable", True):
+                    continue
+                unit_cost = (
+                    rline.sale_line.unit_cost
+                    if rline.sale_line_id
+                    else Decimal("0")
+                ) or Decimal("0")
                 StockDocumentLine.objects.create(
                     document=doc,
                     company=sales_return.company,
@@ -711,36 +895,130 @@ class SalesService:
                     variant=rline.variant,
                     quantity=rline.quantity,
                     unit_cost=unit_cost,
+                    notes=f"return_line={rline.id}",
                 )
-                if orig_line:
-                    orig_line.quantity_returned = (
-                        (orig_line.quantity_returned or Decimal("0")) + rline.quantity
-                    )
-                    orig_line.save(update_fields=["quantity_returned", "updated_at"])
-
             if doc.lines.exists():
                 InventoryService.apply_document(doc, user=user)
-        else:
-            for rline in sales_return.lines.all():
-                orig_line = sale.lines.filter(
-                    product=rline.product, variant=rline.variant
-                ).first()
-                if orig_line:
-                    orig_line.quantity_returned = (
-                        (orig_line.quantity_returned or Decimal("0")) + rline.quantity
+
+        # Actualizar quantity_returned
+        for rline in rlines:
+            sale_line = SaleLine.objects.select_for_update(of=("self",)).get(
+                pk=rline.sale_line_id
+            )
+            sale_line.quantity_returned = (
+                Decimal(str(sale_line.quantity_returned or 0))
+                + Decimal(str(rline.quantity))
+            )
+            sale_line.save(update_fields=["quantity_returned", "updated_at"])
+
+        # --- Caja / reembolso proporcional ---
+        refund_amount = Decimal("0")
+        if sales_return.resolution == SalesReturn.Resolution.REFUND and return_total > 0:
+            # No reembolsar más de lo pagado neto
+            already = Decimal(str(sale.amount_paid or 0))
+            refund_amount = min(return_total, already)
+            if refund_amount > 0 and sale.cash_session_id:
+                try:
+                    from apps.cash_registers.services import CashRegisterService
+                    from apps.cash_registers.models import CashMovement
+
+                    session = sale.cash_session
+                    if session and session.status == session.Status.OPEN:
+                        CashRegisterService.add_movement(
+                            session=session,
+                            movement_type=CashMovement.MovementType.REFUND,
+                            amount=refund_amount,
+                            user=user,
+                            reference=sales_return.number,
+                            notes=f"Devolución {sales_return.number} venta {sale.number}",
+                            affects_cash=True,
+                        )
+                    sale.amount_paid = max(
+                        Decimal(str(sale.amount_paid or 0)) - refund_amount, Decimal("0")
                     )
-                    orig_line.save(update_fields=["quantity_returned", "updated_at"])
+                    sale.amount_due = max(
+                        Decimal(str(sale.total or 0)) - Decimal(str(sale.amount_paid or 0)),
+                        Decimal("0"),
+                    )
+                except Exception:
+                    pass
+
+        # --- CxC: reducir saldo proporcional ---
+        try:
+            from apps.receivables.models import AccountReceivable
+
+            ar = AccountReceivable.objects.filter(sale=sale).exclude(
+                status__in=["paid", "written_off", "PAID", "WRITTEN_OFF"]
+            ).first()
+            if ar:
+                bal = max(Decimal(str(ar.balance or 0)) - return_total, Decimal("0"))
+                ar.balance = bal
+                if bal <= 0:
+                    ar.status = "paid"
+                ar.save(update_fields=["balance", "status", "updated_at"])
+        except Exception:
+            pass
+
+        # --- Comisión proporcional ---
+        try:
+            entries = list(CommissionEntry.objects.filter(sale=sale))
+            if entries and Decimal(str(sale.total or 0)) > 0:
+                ratio = (return_total / Decimal(str(sale.total))).quantize(Decimal("0.0001"))
+                for entry in entries:
+                    reduce_by = (Decimal(str(entry.amount)) * ratio).quantize(Decimal("0.0001"))
+                    new_amt = max(Decimal(str(entry.amount)) - reduce_by, Decimal("0"))
+                    if new_amt <= 0:
+                        entry.delete()
+                    else:
+                        entry.amount = new_amt
+                        entry.save(update_fields=["amount", "updated_at"])
+        except Exception:
+            pass
+
+        # --- NC fiscal si resolution credit_note ---
+        if sales_return.resolution == SalesReturn.Resolution.CREDIT_NOTE:
+            try:
+                cls._create_corrective_fiscal(
+                    sale=sale,
+                    user=user,
+                    reason=sales_return.reason or f"Devolución {sales_return.number}",
+                    doc_kind="return",
+                )
+            except Exception:
+                pass
 
         sales_return.status = SalesReturn.Status.CONFIRMED
+        sales_return.confirmed_at = timezone.now()
         sales_return.updated_by = user
-        sales_return.save(update_fields=["status", "updated_by", "updated_at"])
+        sales_return.save(
+            update_fields=["status", "confirmed_at", "updated_by", "updated_at", "total"]
+        )
 
         total_qty = sale.lines.aggregate(s=Sum("quantity"))["s"] or Decimal("0")
         returned_qty = sale.lines.aggregate(s=Sum("quantity_returned"))["s"] or Decimal("0")
-        if returned_qty >= total_qty:
+        if returned_qty >= total_qty and total_qty > 0:
             sale.status = Sale.Status.RETURNED
         else:
             sale.status = Sale.Status.PARTIALLY_RETURNED
-        sale.save(update_fields=["status", "updated_at"])
+        sale.updated_by = user
+        sale.save()
+
+        try:
+            from apps.audit.services import AuditService
+
+            AuditService.log(
+                company=sale.company,
+                user=user,
+                action="sale.return_confirm",
+                entity_type="SalesReturn",
+                entity_id=str(sales_return.id),
+                message=(
+                    f"Devolución {sales_return.number} confirmada sobre {sale.number} "
+                    f"total={return_total}"
+                ),
+            )
+        except Exception:
+            pass
 
         return sales_return
+
