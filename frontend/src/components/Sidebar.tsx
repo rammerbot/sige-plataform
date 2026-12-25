@@ -21,12 +21,19 @@ import {
   Landmark,
   Receipt,
   Shield,
+  Factory,
+  ScrollText,
+  Megaphone,
+  Upload,
+  Plug,
+  Percent,
+  Settings,
 } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import clsx from "clsx";
-import type { LucideIcon } from "lucide-react";
 
-type NavItem = { href: string; label: string; icon: LucideIcon };
+type NavItem = { href: string; label: string; icon: LucideIcon; permission?: string | string[] };
 type NavGroup = { id: string; label: string; items: NavItem[] };
 
 const navGroups: NavGroup[] = [
@@ -62,6 +69,7 @@ const navGroups: NavGroup[] = [
       { href: "/purchasing/payables", label: "Cuentas por pagar", icon: Wallet },
       { href: "/expenses", label: "Gastos", icon: Receipt },
       { href: "/treasury", label: "Tesorería", icon: Landmark },
+      { href: "/commissions", label: "Comisiones", icon: Percent },
     ],
   },
   {
@@ -82,11 +90,24 @@ const navGroups: NavGroup[] = [
     ],
   },
   {
+    id: "specialized",
+    label: "Especializados",
+    items: [
+      { href: "/production", label: "Producción", icon: Factory },
+      { href: "/marketing", label: "Marketing", icon: Megaphone },
+      { href: "/imports", label: "Importaciones", icon: Upload },
+      { href: "/integrations", label: "Integraciones", icon: Plug, permission: "integrations.manage" },
+      { href: "/notifications", label: "Notificaciones", icon: Bell },
+      { href: "/audit", label: "Auditoría", icon: ScrollText, permission: "audit.view" },
+    ],
+  },
+  {
     id: "admin",
     label: "Administración",
     items: [
-      { href: "/settings/roles", label: "Roles y permisos", icon: Shield },
-      { href: "/settings/users", label: "Usuarios / membresías", icon: Users },
+      { href: "/settings/company", label: "Empresa", icon: Settings },
+      { href: "/settings/roles", label: "Roles y permisos", icon: Shield, permission: "permissions.manage" },
+      { href: "/settings/users", label: "Usuarios / membresías", icon: Users, permission: "permissions.manage" },
     ],
   },
 ];
@@ -94,16 +115,38 @@ const navGroups: NavGroup[] = [
 function isActive(pathname: string, href: string) {
   if (pathname === href) return true;
   if (href === "/sales/new") return pathname === "/sales/new";
-  if (href === "/sales") return pathname === "/sales" || pathname.startsWith("/sales/") && !pathname.startsWith("/sales/new") && !pathname.startsWith("/sales/returns");
-  if (href === "/inventory") return pathname === "/inventory" || pathname === "/inventory/kardex";
-  if (href === "/fiscal") return pathname === "/fiscal" || (pathname.startsWith("/fiscal/") && !pathname.startsWith("/fiscal/series") && !pathname.startsWith("/fiscal/taxes"));
-  if (href === "/purchasing") return pathname === "/purchasing" || pathname.startsWith("/purchasing/new") || pathname.match(/^\/purchasing\/[^/]+$/);
+  if (href === "/sales") {
+    return (
+      pathname === "/sales" ||
+      (pathname.startsWith("/sales/") &&
+        !pathname.startsWith("/sales/new") &&
+        !pathname.startsWith("/sales/returns"))
+    );
+  }
+  if (href === "/inventory") {
+    return pathname === "/inventory" || pathname === "/inventory/kardex";
+  }
+  if (href === "/fiscal") {
+    return (
+      pathname === "/fiscal" ||
+      (pathname.startsWith("/fiscal/") &&
+        !pathname.startsWith("/fiscal/series") &&
+        !pathname.startsWith("/fiscal/taxes"))
+    );
+  }
+  if (href === "/purchasing") {
+    return (
+      pathname === "/purchasing" ||
+      pathname.startsWith("/purchasing/new") ||
+      !!pathname.match(/^\/purchasing\/[^/]+$/)
+    );
+  }
   return pathname.startsWith(href + "/");
 }
 
 export function Sidebar() {
   const pathname = usePathname();
-  const { logout, user } = useAuth();
+  const { logout, user, hasPermission } = useAuth();
 
   return (
     <aside className="w-60 shrink-0 bg-[#20272B] text-white flex flex-col min-h-screen shadow-xl">
@@ -126,7 +169,9 @@ export function Sidebar() {
               {group.label}
             </div>
             <div className="space-y-0.5">
-              {group.items.map((item) => {
+              {group.items
+                .filter((item) => !item.permission || hasPermission(item.permission))
+                .map((item) => {
                 const active = isActive(pathname, item.href);
                 const Icon = item.icon;
                 return (

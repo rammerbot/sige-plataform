@@ -134,3 +134,15 @@ docker compose exec backend python manage.py seed_demo
 - `GET /invoicing/series/` · `GET /invoicing/providers/`  
 - `GET /taxes/taxes/` · `GET /taxes/tax-rates/` · `GET /taxes/fiscal-categories/`
 
+
+
+## Checklist V10 – estabilización
+
+1. `docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build`
+2. Migraciones automáticas en entrypoint; verificar `GET /api/v1/health/`
+3. `python manage.py seed_demo` solo en entornos no productivos
+4. Configurar empresa: UI `/settings/company` (caja obligatoria, descuento máx., fiscal)
+5. Revisar roles: `/settings/roles` — el menú oculta ítems con `permission` si el usuario no los tiene
+6. Comisiones: `/commissions` reglas + resumen
+7. Backups: volumen `scripts/backups` en compose prod
+8. Secretos: `POSTGRES_PASSWORD`, `SECRET_KEY`, JWT, CORS en `.env.prod`

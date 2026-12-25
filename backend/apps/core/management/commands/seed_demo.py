@@ -510,6 +510,20 @@ class Command(BaseCommand):
             },
         )
 
+        try:
+            from apps.notifications.models import Notification
+            Notification.objects.get_or_create(
+                company=company, user=user, title="Bienvenido a SIGE",
+                defaults={
+                    "tenant": tenant,
+                    "channel": "in_app",
+                    "level": "info",
+                    "body": "Sistema listo. Revisa notificaciones, auditoría y producción en el menú Especializados.",
+                },
+            )
+        except Exception:
+            pass
+
         self.stdout.write(self.style.SUCCESS("Demo listo."))
         self.stdout.write("  Usuario demo: demo@sige.rammerbot.com / Demo1234!")
         self.stdout.write("  Admin plataforma: admin@rammerbot.com / Admin1234!")

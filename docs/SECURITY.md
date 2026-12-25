@@ -41,12 +41,56 @@
 
 **Nota:** con catálogo vacío o usuario sin códigos, `hasPermission` no bloquea (modo no disruptivo). Platform admin siempre autorizado.
 
+
+### V8 – Producción, notificaciones y auditoría
+
+**UI**
+- `/production` — BOM (lista de materiales) + órdenes (crear → liberar → completar / inventario)
+- `/notifications` — centro in-app, marcar leída / todas
+- `/audit` — log de auditoría filtrable + payload
+
+**API**
+- `/api/v1/production/boms/` · `/production/orders/` (+ `release`, `complete`)
+- `/api/v1/notifications/` (+ `read`, `read_all`)
+- `/api/v1/audit/logs/`
+
+**Menú:** categoría *Especializados*
+
+
+### V9 – Marketing, importaciones e integraciones
+
+**UI**
+- `/marketing` — campañas, cupones, validación de código
+- `/imports` — upload CSV/XLSX productos → validar → confirmar
+- `/integrations` — conectores (webhook/SMTP/etc.), prueba, entregas
+
+**API**
+- `/api/v1/marketing/campaigns|coupons|promotions/`
+- `/api/v1/imports/jobs/upload/` · `.../{id}/confirm/`
+- `/api/v1/integrations/connectors/` · `test` · `/deliveries/`
+
+**Menú:** Especializados (+ Marketing, Importaciones, Integraciones)
+
+
+### V10 – Estabilización, comisiones y configuración
+
+**UI**
+- `/commissions` — reglas %, movimientos, resumen por vendedor
+- `/settings/company` — parámetros operativos (stock, caja, descuentos, fiscal)
+- Sidebar: filtro suave por permisos en ítems sensibles
+
+**API**
+- `/api/v1/commissions/rules|entries|summary/`
+- `GET/PATCH /api/v1/companies/{id}/settings/`
+
+**Ops:** checklist ampliado en `docs/DEPLOY.md`
+
 ## Estado del proyecto (actualizado)
 
 | Campo | Valor |
 |-------|-------|
-| **Versión API** | `0.18.0` |
-| **Fase / bloque** | V7 – Roles y permisos UI |
+| **Versión API** | `0.21.0` |
+| **Fase / bloque** | V10 – Estabilización |
 | **Fecha doc.** | 2026-12-25 |
 | **Stack** | Django 5.1 + DRF · Next.js 14 · PostgreSQL · Redis · Celery · Docker |
 

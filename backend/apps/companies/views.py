@@ -1,7 +1,11 @@
 from rest_framework import viewsets
+from rest_framework.decorators import action
+from rest_framework.response import Response
+from django.db.models import Q
+
 from apps.core.tenant_resolve import resolve_tenant_context
-from apps.companies.models import Company
-from apps.companies.serializers import CompanySerializer
+from apps.companies.models import Company, CompanySettings
+from apps.companies.serializers import CompanySerializer, CompanySettingsSerializer
 from apps.core.permissions import IsAuthenticatedAndActive, IsTenantMember
 
 
@@ -10,6 +14,7 @@ class CompanyViewSet(viewsets.ReadOnlyModelViewSet):
     Empresas del tenant en contexto.
     Filtra estrictamente por tenant del request (aislamiento RB-001).
     """
+
     serializer_class = CompanySerializer
     permission_classes = [IsAuthenticatedAndActive, IsTenantMember]
     lookup_field = "id"
@@ -26,14 +31,23 @@ class CompanyViewSet(viewsets.ReadOnlyModelViewSet):
                 return qs.filter(tenant=tenant)
             return qs
 
-        # Solo empresas de membresías activas del usuario
         memberships = user.memberships.filter(is_active=True)
         company_ids = list(
             memberships.exclude(company__isnull=True).values_list("company_id", flat=True)
         )
-        # Membresías a nivel tenant dan acceso a todas las empresas del tenant
         tenant_ids = list(
             memberships.filter(company__isnull=True).values_list("tenant_id", flat=True)
         )
-        from django.db.models import Q
         return qs.filter(Q(id__in=company_ids) | Q(tenant_id__in=tenant_ids))
+
+    @action(detail=True, methods=["get", "patch"], url_path="settings")
+    def settings(self, request, id=None):
+        """Lectura/actualización de CompanySettings (V10)."""
+        company = self.get_object()
+        settings, _ = CompanySettings.objects.get_or_create(company=company)
+        if request.method == "GET":
+            return Response(CompanySettingsSerializer(settings).data)
+        ser = CompanySettingsSerializer(settings, data=request.data, partial=True)
+        ser.is_valid(raise_exception=True)
+        ser.save()
+        return Response(CompanySettingsSerializer(settings).data)
