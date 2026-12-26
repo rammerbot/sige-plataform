@@ -12,6 +12,9 @@ import {
   fetchBcvRate,
   fetchDocumentSeries,
   fetchFiscalDocuments,
+  fetchEmissionProviders,
+  createEmissionProvider,
+  updateEmissionProvider,
   fetchSales,
 } from "@/lib/api";
 import { getErrorMessage } from "@/lib/errors";
@@ -35,6 +38,15 @@ export default function FiscalPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [providers, setProviders] = useState<Record<string, unknown>[]>([]);
+  const [showProviderForm, setShowProviderForm] = useState(false);
+  const [editingProvider, setEditingProvider] = useState<Record<string, unknown> | null>(null);
+  const [provCode, setProvCode] = useState("");
+  const [provName, setProvName] = useState("");
+  const [provType, setProvType] = useState("manual");
+  const [provEndpoint, setProvEndpoint] = useState("");
+  const [provApiKey, setProvApiKey] = useState("");
+  const [provDefault, setProvDefault] = useState(false);
   const [status, setStatus] = useState("");
 
   const load = () => {
@@ -47,11 +59,13 @@ export default function FiscalPage() {
       fetchFiscalDocuments(params),
       fetchDocumentSeries(),
       fetchSales({ status: "confirmed" }),
+      fetchEmissionProviders(),
       fetchBcvRate(false).catch(() => ({ rate: "36.5" })),
     ])
-      .then(([docs, ser, sal, bcv]) => {
+      .then(([docs, ser, sal, prov, bcv]) => {
         const r = parseFloat(String((bcv as { rate?: string }).rate || "36.5")) || 36.5;
         setRate(r);
+        setProviders(prov as Record<string, unknown>[]);
         setSeries(ser as Record<string, unknown>[]);
         if (!seriesId && (ser as Record<string, unknown>[])[0]) {
           setSeriesId(String((ser as Record<string, unknown>[])[0].id));
@@ -102,6 +116,64 @@ export default function FiscalPage() {
       router.push(`/fiscal/${doc.id}`);
     } catch (e) {
       await swal.error("Error", getErrorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+
+  const openProviderForm = (p?: Record<string, unknown>) => {
+    if (p) {
+      setEditingProvider(p);
+      setProvCode(String(p.code || ""));
+      setProvName(String(p.name || ""));
+      setProvType(String(p.provider_type || "manual"));
+      const cfg = (p.config as Record<string, unknown>) || {};
+      setProvEndpoint(String(cfg.endpoint || ""));
+      setProvApiKey(String(cfg.api_key || ""));
+      setProvDefault(Boolean(p.is_default));
+    } else {
+      setEditingProvider(null);
+      setProvCode("");
+      setProvName("");
+      setProvType("manual");
+      setProvEndpoint("");
+      setProvApiKey("");
+      setProvDefault(false);
+    }
+    setShowProviderForm(true);
+  };
+
+  const saveProvider = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!provCode.trim() || !provName.trim()) {
+      await swal.error("Código y nombre son obligatorios");
+      return;
+    }
+    setBusy(true);
+    try {
+      const payload = {
+        code: provCode.trim(),
+        name: provName.trim(),
+        provider_type: provType,
+        is_default: provDefault,
+        config: {
+          endpoint: provEndpoint.trim(),
+          api_key: provApiKey.trim(),
+          adapter: provType === "digital" && provEndpoint.toLowerCase().includes("seniat") ? "seniat" : undefined,
+        },
+      };
+      if (editingProvider?.id) {
+        await updateEmissionProvider(String(editingProvider.id), payload);
+        await swal.success("Proveedor actualizado");
+      } else {
+        await createEmissionProvider(payload);
+        await swal.success("Proveedor creado");
+      }
+      setShowProviderForm(false);
+      load();
+    } catch (err) {
+      await swal.error("Error", getErrorMessage(err));
     } finally {
       setBusy(false);
     }

@@ -5,6 +5,7 @@ from .views import (
     DashboardView, SalesSummaryView, SalesByPeriodView, SalesByDimensionView, SalesMarginView,
     InventoryValuationView, InventoryLowStockView, InventoryMovementsView,
     FinancialOverviewView, CashFlowView, CustomersReportView, BranchComparisonView,
+    GrossProfitDetailView, ReceivablesAgingView, PayablesAgingView,
 )
 
 urlpatterns = [
@@ -18,6 +19,9 @@ urlpatterns = [
     path("inventory/movements/", InventoryMovementsView.as_view(), name="reports-inventory-movements"),
     path("financial/overview/", FinancialOverviewView.as_view(), name="reports-financial-overview"),
     path("financial/cash-flow/", CashFlowView.as_view(), name="reports-cash-flow"),
+    path("financial/gross-profit/", GrossProfitDetailView.as_view(), name="reports-gross-profit"),
+    path("financial/receivables-aging/", ReceivablesAgingView.as_view(), name="reports-ar-aging"),
+    path("financial/payables-aging/", PayablesAgingView.as_view(), name="reports-ap-aging"),
     path("customers/", CustomersReportView.as_view(), name="reports-customers"),
     path("branches/comparison/", BranchComparisonView.as_view(), name="reports-branch-comparison"),
     path("export/sales.csv", ExportSalesCSVView.as_view(), name="export-sales-csv"),

@@ -35,3 +35,23 @@ class NotificationViewSet(CompanyScopedMixin, viewsets.ReadOnlyModelViewSet):
         for n in qs:
             NotificationService.mark_read(n)
         return Response({"marked": qs.count()})
+
+    @action(detail=False, methods=["post"], url_path="test-email")
+    def test_email(self, request):
+        """Envía un correo de prueba al usuario autenticado."""
+        from apps.notifications.services import NotificationService
+        company = getattr(request, "company", None)
+        if not company:
+            return Response({"detail": "Se requiere empresa"}, status=400)
+        ok = NotificationService.send_email(
+            request.user,
+            "Prueba SIGE",
+            "Este es un correo de prueba del canal de notificaciones.",
+            link="/notifications",
+        )
+        NotificationService.notify(
+            company, request.user, "Prueba SIGE",
+            "Correo de prueba enviado.", channel="email", link="/notifications"
+        )
+        return Response({"sent": ok, "to": request.user.email})
+

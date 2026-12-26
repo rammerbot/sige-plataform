@@ -158,7 +158,7 @@ class TestSalesIsolation:
                 code="W-B", name="Almacen B",
             )
         cust_b = Customer.objects.create(
-            company=company_b, tenant=company_b.tenant, code="C-B", name="Cliente B"
+            company=company_b, tenant=company_b.tenant, code="C-B", legal_name="Cliente B"
         )
         Sale.objects.create(
             company=company_b, tenant=company_b.tenant, branch=branch_b,
@@ -193,7 +193,7 @@ class TestSalesIsolation:
             code="W-B2", name="Almacen B2",
         )
         cust_b = Customer.objects.create(
-            company=company_b, tenant=company_b.tenant, code="C-B2", name="Cliente B2"
+            company=company_b, tenant=company_b.tenant, code="C-B2", legal_name="Cliente B2"
         )
         sale = Sale.objects.create(
             company=company_b, tenant=company_b.tenant, branch=branch_b,
@@ -227,7 +227,7 @@ class TestInventoryIsolation:
         )
         product = Product.objects.create(
             company=company_b, tenant=company_b.tenant, sku="SKU-B", name="Prod B",
-            unit=unit, is_inventoriable=True,
+            unit=unit,
         )
         branch_b = Branch.objects.filter(company=company_b).first() or Branch.objects.create(
             company=company_b, tenant=company_b.tenant, code="B3", name="Suc B3"
@@ -293,3 +293,55 @@ class TestCashIsolation:
         # Ninguna sesión de company_b debe aparecer
         for s in results:
             assert str(s.get("company")) != str(company_b.id)
+
+
+
+@pytest.mark.django_db
+class TestCatalogIsolation:
+    def test_products_filtered_by_company(self, api_client, user_a, company_a, company_b, tenant_a):
+        from apps.catalog.models import Product, Category, UnitOfMeasure
+        unit = UnitOfMeasure.objects.filter(company=company_a).first() or UnitOfMeasure.objects.create(
+            company=company_a, tenant=tenant_a, code="UND", name="Unidad"
+        )
+        cat = Category.objects.filter(company=company_a).first() or Category.objects.create(
+            company=company_a, tenant=tenant_a, code="GEN", name="General"
+        )
+        Product.objects.create(
+            company=company_a, tenant=tenant_a, sku="A-1", name="Prod A",
+            category=cat, unit=unit, cost=1, sale_price=2, track_inventory=True,
+        )
+        Product.objects.create(
+            company=company_b, tenant=company_b.tenant, sku="B-1", name="Prod B",
+            category=cat, unit=unit, cost=1, sale_price=2, track_inventory=True,
+        )
+        api_client.force_authenticate(user=user_a)
+        api_client.credentials(
+            HTTP_X_TENANT_ID=str(tenant_a.id),
+            HTTP_X_COMPANY_ID=str(company_a.id),
+        )
+        resp = api_client.get("/api/v1/catalog/products/")
+        assert resp.status_code == 200
+        results = resp.data.get("results", resp.data)
+        skus = [r.get("sku") for r in results]
+        assert "A-1" in skus
+        assert "B-1" not in skus
+
+    def test_customers_isolation(self, api_client, user_a, company_a, company_b, tenant_a):
+        from apps.customers.models import Customer
+        Customer.objects.create(
+            company=company_a, tenant=tenant_a, code="CA", legal_name="Cliente A"
+        )
+        Customer.objects.create(
+            company=company_b, tenant=company_b.tenant, code="CB", legal_name="Cliente B"
+        )
+        api_client.force_authenticate(user=user_a)
+        api_client.credentials(
+            HTTP_X_TENANT_ID=str(tenant_a.id),
+            HTTP_X_COMPANY_ID=str(company_a.id),
+        )
+        resp = api_client.get("/api/v1/customers/")
+        assert resp.status_code == 200
+        results = resp.data.get("results", resp.data)
+        codes = [r.get("code") for r in results]
+        assert "CA" in codes
+        assert "CB" not in codes

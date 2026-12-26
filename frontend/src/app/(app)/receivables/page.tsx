@@ -8,9 +8,13 @@ import { useAuth } from "@/context/AuthContext";
 import { fetchReceivables, payReceivable } from "@/lib/api";
 import { getErrorMessage } from "@/lib/errors";
 import { swal } from "@/lib/swal";
+import { useExchangeRate } from "@/lib/useExchangeRate";
+import { DualAmount } from "@/components/ui/DualAmount";
+import { FreezeRateBar } from "@/components/ui/FreezeRateBar";
 
 export default function ReceivablesPage() {
   const { companyId } = useAuth();
+  const { rate, mode, setMode, setRate, loading: rateLoading, meta: rateMeta } = useExchangeRate();
   const [rows, setRows] = useState<Record<string, unknown>[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -26,16 +30,23 @@ export default function ReceivablesPage() {
     fetchReceivables()
       .then((list) =>
         setRows(
-          (list as Record<string, unknown>[]).map((r) => ({
+          (list as Record<string, unknown>[]).map((r) => {
+          const cur = String(r.currency || "USD").toUpperCase();
+          const bal = Number(r.balance || 0);
+          const usd = cur === "VES" || cur === "BS" ? (rate > 0 ? bal / rate : 0) : bal;
+          const bs = cur === "USD" ? (rate > 0 ? bal * rate : 0) : bal;
+          return {
             id: r.id,
             number: r.number,
             status: r.status,
             balance: r.balance,
+            balance_dual: rate > 0 ? `${usd.toFixed(2)} USD / ${bs.toFixed(2)} Bs` : String(r.balance),
             original: r.original_amount,
             currency: r.currency || "USD",
             due: r.due_date || "—",
             customer: r.customer,
-          }))
+          };
+        })
         )
       )
       .catch((e) => setError(getErrorMessage(e)))
@@ -57,7 +68,7 @@ export default function ReceivablesPage() {
     }
     const ok = await swal.confirm(
       "Cobrar CxC",
-      `Monto: ${selected.currency} ${amt}`,
+      `Monto: ${selected.currency} ${amt} (≈ ${rate > 0 ? (selected.currency === "USD" ? amt * rate : amt / rate).toFixed(2) : "—"} ${selected.currency === "USD" ? "Bs" : "USD"})`,
       "Registrar cobro"
     );
     if (!ok) return;
@@ -83,6 +94,19 @@ export default function ReceivablesPage() {
   return (
     <>
       <TopBar title="Cuentas por cobrar" />
+      <div className="px-6 pt-3 flex flex-wrap items-center gap-3 text-sm">
+        <span className="font-semibold text-gray-600">Tasa:</span>
+        <select className="sige-input !w-auto !py-1 text-sm font-semibold" value={mode} onChange={(e) => setMode(e.target.value as "bcv" | "manual")}>
+          <option value="bcv">BCV</option>
+          <option value="manual">Manual</option>
+        </select>
+        {mode === "manual" && (
+          <FreezeRateBar />
+        )}
+        <span className="text-xs text-gray-500 font-medium">
+          {rateLoading ? "Cargando…" : rate > 0 ? `1 USD = ${rate.toLocaleString("es-VE")} Bs` : rateMeta || "Sin tasa"}
+        </span>
+      </div>
       <div className="p-6 space-y-4 max-w-4xl">
         <p className="text-sm font-medium text-gray-500">
           Cobros a clientes (crédito / parcial). Clic en una fila para cobrar.
@@ -96,7 +120,7 @@ export default function ReceivablesPage() {
               { key: "number", label: "Número" },
               { key: "status", label: "Estado" },
               { key: "original", label: "Original" },
-              { key: "balance", label: "Saldo" },
+              { key: "balance_dual", label: "Saldo (USD / Bs)" },
               { key: "currency", label: "Moneda" },
               { key: "due", label: "Vence" },
             ]}

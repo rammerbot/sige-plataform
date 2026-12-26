@@ -14,6 +14,12 @@ import {
   fetchProductionOrders,
   fetchWarehouses,
   releaseProductionOrder,
+  fetchDiningAreas,
+  createDiningArea,
+  fetchDiningTables,
+  createDiningTable,
+  fetchTableOrders,
+  openTableOrder,
 } from "@/lib/api";
 import { getErrorMessage } from "@/lib/errors";
 import { swal } from "@/lib/swal";
@@ -27,6 +33,12 @@ export default function ProductionPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [areas, setAreas] = useState<Record<string, unknown>[]>([]);
+  const [tables, setTables] = useState<Record<string, unknown>[]>([]);
+  const [tableOrders, setTableOrders] = useState<Record<string, unknown>[]>([]);
+  const [newArea, setNewArea] = useState("");
+  const [newTable, setNewTable] = useState("");
+  const [newTableArea, setNewTableArea] = useState("");
 
   // BOM form
   const [bomProduct, setBomProduct] = useState("");
@@ -34,6 +46,8 @@ export default function ProductionPage() {
   const [bomName, setBomName] = useState("");
   const [compProduct, setCompProduct] = useState("");
   const [compQty, setCompQty] = useState("1");
+  const [compWaste, setCompWaste] = useState("0");
+  const [bomLines, setBomLines] = useState<{ component: string; quantity: string; waste_percent: string }[]>([]);
 
   // Order form
   const [orderBom, setOrderBom] = useState("");
@@ -49,8 +63,11 @@ export default function ProductionPage() {
       fetchProductionOrders(),
       fetchProducts(),
       fetchWarehouses(branchId ? { branch: branchId } : undefined),
+      fetchDiningAreas(),
+      fetchDiningTables(),
+      fetchTableOrders(),
     ])
-      .then(([b, o, p, w]) => {
+      .then(([b, o, p, w, a, tb, to]) => {
         setBoms(b as Record<string, unknown>[]);
         setOrders(
           (o as Record<string, unknown>[]).map((x) => ({
@@ -96,7 +113,9 @@ export default function ProductionPage() {
         name: bomName.trim() || bomCode.trim(),
         output_quantity: "1",
         is_default: true,
-        lines: [{ component: compProduct, quantity: compQty }],
+        lines: bomLines.length
+          ? bomLines
+          : [{ component: compProduct, quantity: compQty, waste_percent: compWaste }],
       });
       await swal.toast("BOM creada", "success");
       setBomCode("");
@@ -210,6 +229,31 @@ export default function ProductionPage() {
                   <div>
                     <label className="sige-label">Cant. componente</label>
                     <input type="number" className="sige-input font-bold" value={compQty} onChange={(e) => setCompQty(e.target.value)} />
+                    <label className="sige-label">Merma %</label>
+                    <input type="number" step="0.01" className="sige-input font-bold" value={compWaste} onChange={(e) => setCompWaste(e.target.value)} />
+                    <button
+                      type="button"
+                      className="sige-btn-ghost text-sm mt-2"
+                      onClick={() => {
+                        if (!compProduct) return;
+                        setBomLines((prev) => [...prev, { component: compProduct, quantity: compQty, waste_percent: compWaste }]);
+                        setCompProduct("");
+                        setCompQty("1");
+                        setCompWaste("0");
+                      }}
+                    >
+                      + Añadir línea
+                    </button>
+                    {bomLines.length > 0 && (
+                      <ul className="text-xs mt-2 space-y-1">
+                        {bomLines.map((l, i) => (
+                          <li key={i} className="flex justify-between">
+                            <span>{l.component} × {l.quantity} (merma {l.waste_percent}%)</span>
+                            <button type="button" className="text-red-600" onClick={() => setBomLines((prev) => prev.filter((_, j) => j !== i))}>✕</button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
                   </div>
                 </div>
                 <button type="button" disabled={busy} onClick={onCreateBom} className="sige-btn-primary">
@@ -289,6 +333,74 @@ export default function ProductionPage() {
           </>
         )}
       </div>
+      <section className="mt-8 space-y-4">
+        <h2 className="text-lg font-bold">Mesas / Comedor</h2>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <form
+            className="sige-card p-4 space-y-2"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!newArea.trim()) return;
+              setBusy(true);
+              try {
+                await createDiningArea({ name: newArea.trim() });
+                setNewArea("");
+                load();
+              } catch (err) {
+                await swal.error("Error", getErrorMessage(err));
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            <h3 className="font-bold text-sm">Nueva área</h3>
+            <input className="sige-input" value={newArea} onChange={(e) => setNewArea(e.target.value)} placeholder="Ej. Terraza" />
+            <button type="submit" disabled={busy} className="sige-btn-primary text-sm">Crear área</button>
+          </form>
+          <form
+            className="sige-card p-4 space-y-2"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!newTable.trim() || !newTableArea) return;
+              setBusy(true);
+              try {
+                await createDiningTable({ name: newTable.trim(), area: newTableArea, capacity: 4 });
+                setNewTable("");
+                load();
+              } catch (err) {
+                await swal.error("Error", getErrorMessage(err));
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            <h3 className="font-bold text-sm">Nueva mesa</h3>
+            <select className="sige-input" value={newTableArea} onChange={(e) => setNewTableArea(e.target.value)}>
+              <option value="">— Área —</option>
+              {areas.map((a) => (
+                <option key={String(a.id)} value={String(a.id)}>{String(a.name)}</option>
+              ))}
+            </select>
+            <input className="sige-input" value={newTable} onChange={(e) => setNewTable(e.target.value)} placeholder="Ej. Mesa 1" />
+            <button type="submit" disabled={busy} className="sige-btn-primary text-sm">Crear mesa</button>
+          </form>
+        </div>
+        <DataTable
+          columns={[
+            { key: "name", label: "Mesa" },
+            { key: "area", label: "Área" },
+            { key: "status", label: "Estado" },
+            { key: "capacity", label: "Capacidad" },
+          ]}
+          rows={tables.map((t) => ({
+            name: t.name,
+            area: t.area_name || t.area,
+            status: t.status,
+            capacity: t.capacity,
+          }))}
+        />
+      </section>
+
     </>
   );
 }

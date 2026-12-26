@@ -117,6 +117,7 @@ class FiscalDocument(TimeStampedModel, SoftDeleteModel, CompanyScopedModel):
     document_type = models.CharField(max_length=30, choices=DocumentSeries.DocumentType.choices)
     number = models.CharField(max_length=40)
     control_number = models.CharField(max_length=40, blank=True)
+    external_id = models.CharField(max_length=80, blank=True, help_text="ID del proveedor fiscal")
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.DRAFT)
 
     branch = models.ForeignKey("branches.Branch", on_delete=models.PROTECT, related_name="fiscal_documents")

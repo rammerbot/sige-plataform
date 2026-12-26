@@ -9,9 +9,12 @@ import { useAuth } from "@/context/AuthContext";
 import { fetchPayables, payPayable } from "@/lib/api";
 import { getErrorMessage } from "@/lib/errors";
 import { swal } from "@/lib/swal";
+import { useExchangeRate } from "@/lib/useExchangeRate";
+import { DualAmount } from "@/components/ui/DualAmount";
 
 export default function PayablesPage() {
   const { companyId } = useAuth();
+  const { rate, mode, setMode, setRate, loading: rateLoading, meta: rateMeta } = useExchangeRate();
   const [rows, setRows] = useState<Record<string, unknown>[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -26,16 +29,23 @@ export default function PayablesPage() {
     setError(null);
     fetchPayables()
       .then((list) => {
-        const mapped = (list as Record<string, unknown>[]).map((p) => ({
+        const mapped = (list as Record<string, unknown>[]).map((p) => {
+          const cur = String(p.currency || "USD").toUpperCase();
+          const bal = Number(p.balance || 0);
+          const usd = cur === "VES" || cur === "BS" ? (rate > 0 ? bal / rate : 0) : bal;
+          const bs = cur === "USD" ? (rate > 0 ? bal * rate : 0) : bal;
+          return {
           id: p.id,
           number: p.number,
           status: p.status,
           balance: p.balance,
+          balance_dual: rate > 0 ? `${usd.toFixed(2)} USD / ${bs.toFixed(2)} Bs` : String(p.balance),
           original: p.original_amount,
           currency: p.currency || "USD",
           due: p.due_date || "—",
           supplier: p.supplier,
-        }));
+          };
+        })
         setRows(mapped);
       })
       .catch((e) => setError(getErrorMessage(e)))
@@ -83,6 +93,19 @@ export default function PayablesPage() {
   return (
     <>
       <TopBar title="Cuentas por pagar" />
+      <div className="px-6 pt-3 flex flex-wrap items-center gap-3 text-sm">
+        <span className="font-semibold text-gray-600">Tasa:</span>
+        <select className="sige-input !w-auto !py-1 text-sm font-semibold" value={mode} onChange={(e) => setMode(e.target.value as "bcv" | "manual")}>
+          <option value="bcv">BCV</option>
+          <option value="manual">Manual</option>
+        </select>
+        {mode === "manual" && (
+          <input type="number" className="sige-input !w-28 !py-1 text-sm font-bold" value={rate || ""} onChange={(e) => setRate(parseFloat(e.target.value) || 0)} placeholder="Tasa" />
+        )}
+        <span className="text-xs text-gray-500 font-medium">
+          {rateLoading ? "Cargando…" : rate > 0 ? `1 USD = ${rate.toLocaleString("es-VE")} Bs` : rateMeta || "Sin tasa"}
+        </span>
+      </div>
       <div className="p-6 space-y-4 max-w-4xl">
         <div className="flex justify-between items-center">
           <p className="text-sm font-medium text-gray-500">
@@ -101,7 +124,7 @@ export default function PayablesPage() {
               { key: "number", label: "Número" },
               { key: "status", label: "Estado" },
               { key: "original", label: "Original" },
-              { key: "balance", label: "Saldo" },
+              { key: "balance_dual", label: "Saldo (USD / Bs)" },
               { key: "currency", label: "Moneda" },
               { key: "due", label: "Vence" },
             ]}

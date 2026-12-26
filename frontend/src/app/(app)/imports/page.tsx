@@ -91,7 +91,7 @@ export default function ImportsPage() {
         <div className="sige-card p-5 space-y-3">
           <h2 className="sige-title text-base">Subir archivo (CSV / XLSX)</h2>
           <p className="text-sm font-medium text-gray-500">
-            Productos: columnas esperadas según plantilla del backend (SKU, nombre, etc.).
+            Productos: sku, name, cost, sale_price. Clientes: code, name, tax_id, email, phone. Proveedores: code, legal_name, tax_id, email, phone. Inventario inicial: sku, warehouse, quantity, unit_cost.
             Flujo: subir → validar → confirmar.
           </p>
           <div className="flex flex-wrap gap-3 items-end">
@@ -103,6 +103,9 @@ export default function ImportsPage() {
                 onChange={(e) => setResource(e.target.value)}
               >
                 <option value="products">Productos</option>
+                <option value="customers">Clientes</option>
+                <option value="suppliers">Proveedores</option>
+                <option value="inventory_initial">Inventario inicial</option>
               </select>
             </div>
             <div>

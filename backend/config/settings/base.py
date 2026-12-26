@@ -30,6 +30,7 @@ INSTALLED_APPS = [
     # SIGE domains
     "apps.core",
     "apps.tenants",
+    "apps.platform",
     "apps.subscriptions",
     "apps.accounts",
     "apps.permissions",
@@ -256,3 +257,15 @@ if SENTRY_DSN:
         send_default_pii=False,
         release=os.environ.get("SENTRY_RELEASE", "sige@0.22.10"),
     )
+
+
+# Email (SMTP)
+EMAIL_BACKEND = os.environ.get(
+    "EMAIL_BACKEND", "django.core.mail.backends.smtp.EmailBackend"
+)
+EMAIL_HOST = os.environ.get("EMAIL_HOST", "smtp.gmail.com")
+EMAIL_PORT = int(os.environ.get("EMAIL_PORT", "587"))
+EMAIL_USE_TLS = os.environ.get("EMAIL_USE_TLS", "True").lower() in ("1", "true", "yes")
+EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "")
+EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")
+DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "noreply@sige.rammerbot.com")

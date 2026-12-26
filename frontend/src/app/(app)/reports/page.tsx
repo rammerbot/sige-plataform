@@ -8,6 +8,9 @@ import { ErrorState, LoadingState } from "@/components/ui/PageState";
 import { useAuth } from "@/context/AuthContext";
 import {
   fetchBranchComparison,
+  fetchReceivablesAging,
+  fetchPayablesAging,
+  fetchGrossProfitDetail,
   fetchCashFlowReport,
   fetchCustomersReport,
   fetchFinancialOverview,
@@ -32,7 +35,7 @@ import {
   Bar,
 } from "recharts";
 
-type Tab = "sales" | "inventory" | "finance" | "customers";
+type Tab = "sales" | "inventory" | "finance" | "customers" | "aging" | "profitability";
 
 function fmt(n: unknown) {
   const v = parseFloat(String(n ?? 0));
@@ -57,6 +60,9 @@ export default function ReportsPage() {
   const [summary, setSummary] = useState<Record<string, unknown> | null>(null);
   const [period, setPeriod] = useState<{ period: string; total: number }[]>([]);
   const [margin, setMargin] = useState<Record<string, unknown>[]>([]);
+  const [arAging, setArAging] = useState<Record<string, unknown> | null>(null);
+  const [apAging, setApAging] = useState<Record<string, unknown> | null>(null);
+  const [profitDetail, setProfitDetail] = useState<Record<string, unknown>[]>([]);
 
   const [valuation, setValuation] = useState<Record<string, unknown> | null>(null);
   const [lowStock, setLowStock] = useState<Record<string, unknown>[]>([]);
@@ -175,6 +181,28 @@ export default function ReportsPage() {
     Promise.all(tasks)
       .catch((e) => setError(getErrorMessage(e)))
       .finally(() => setLoading(false));
+    if (tab === "aging") {
+      setLoading(true);
+      Promise.all([fetchReceivablesAging(), fetchPayablesAging()])
+        .then(([ar, ap]) => {
+          setArAging(ar as Record<string, unknown>);
+          setApAging(ap as Record<string, unknown>);
+        })
+        .catch((e) => setError(getErrorMessage(e)))
+        .finally(() => setLoading(false));
+    }
+    if (tab === "profitability") {
+      setLoading(true);
+      Promise.all([fetchSalesMargin(), fetchGrossProfitDetail()])
+        .then(([m, d]) => {
+          const list = Array.isArray(m) ? m : (m as any)?.lines || (m as any)?.by_product || [];
+          setMargin(list as Record<string, unknown>[]);
+          const det = Array.isArray(d) ? d : (d as any)?.lines || (d as any)?.items || [];
+          setProfitDetail(det as Record<string, unknown>[]);
+        })
+        .catch((e) => setError(getErrorMessage(e)))
+        .finally(() => setLoading(false));
+    }
   }, [companyId, tab]);
 
   useEffect(() => {
@@ -204,10 +232,46 @@ export default function ReportsPage() {
     { id: "inventory", label: "Inventario" },
     { id: "finance", label: "Finanzas" },
     { id: "customers", label: "Clientes / Sucursales" },
+    { id: "aging", label: "Antigüedad CxC/CxP" },
+    { id: "profitability", label: "Rentabilidad" },
   ];
 
   const totalSales = summary?.total_sales ?? summary?.total ?? 0;
   const dSales = dual(totalSales, rate);
+
+
+  const exportCurrent = async (format: "csv" | "xlsx") => {
+    try {
+      if (tab === "sales") {
+        await downloadAuthenticated("/reports/export/sales.csv", "ventas.csv");
+      } else if (tab === "inventory") {
+        await downloadAuthenticated("/reports/export/inventory.xlsx", "inventario.xlsx");
+      } else {
+        // Client-side CSV for other tabs
+        const rows = tab === "aging"
+          ? [...((arAging?.buckets as any) || []), ...((apAging?.buckets as any) || [])]
+          : tab === "profitability"
+          ? margin
+          : [];
+        if (!rows.length) {
+          await swal.toast("No hay datos para exportar", "warning");
+          return;
+        }
+        const headers = Object.keys(rows[0] || {});
+        const csv = [headers.join(","), ...rows.map((r: any) => headers.map((h) => String(r[h] ?? "")).join(","))].join("\n");
+        const blob = new Blob([csv], { type: "text/csv" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `${tab}.csv`;
+        a.click();
+        URL.revokeObjectURL(url);
+      }
+      await swal.toast("Exportación iniciada", "success");
+    } catch (e) {
+      await swal.error("Error al exportar", getErrorMessage(e));
+    }
+  };
 
   return (
     <>
@@ -218,6 +282,16 @@ export default function ReportsPage() {
         )}
 
         <div className="flex flex-wrap gap-2 items-center justify-between">
+          <div className="flex gap-2">
+            <button type="button" onClick={() => exportCurrent("csv")} className="sige-btn-ghost text-sm">
+              Exportar CSV
+            </button>
+            {(tab === "sales" || tab === "inventory") && (
+              <button type="button" onClick={() => exportCurrent("xlsx")} className="sige-btn-ghost text-sm">
+                Exportar XLSX
+              </button>
+            )}
+          </div>
           <div className="flex flex-wrap gap-1 p-1 bg-gray-100 rounded-xl">
             {tabs.map((t) => (
               <button
@@ -438,6 +512,86 @@ export default function ReportsPage() {
             )}
           </>
         )}
+        {tab === "aging" && (
+          <div className="space-y-4">
+            <div className="sige-card p-4">
+              <h3 className="font-bold mb-3">Antigüedad de CxC</h3>
+              <DataTable
+                columns={[
+                  { key: "label", label: "Bucket" },
+                  { key: "balance", label: "Saldo" },
+                  { key: "count", label: "Docs" },
+                ]}
+                rows={((arAging?.buckets as any) || []).map((b: any) => ({
+                  label: b.label,
+                  balance: dual(b.balance, rate),
+                  count: b.count,
+                }))}
+              />
+            </div>
+            <div className="sige-card p-4">
+              <h3 className="font-bold mb-3">Antigüedad de CxP</h3>
+              <DataTable
+                columns={[
+                  { key: "label", label: "Bucket" },
+                  { key: "balance", label: "Saldo" },
+                  { key: "count", label: "Docs" },
+                ]}
+                rows={((apAging?.buckets as any) || []).map((b: any) => ({
+                  label: b.label || ({current:"No vencido", "1_30":"1-30 días", "31_60":"31-60 días", "61_90":"61-90 días", "90_plus":"Más de 90 días"} as any)[b.bucket] || b.bucket,
+                  balance: dual(b.balance, rate),
+                  count: b.count,
+                }))}
+              />
+            </div>
+          </div>
+        )}
+
+        {tab === "profitability" && (
+          <div className="space-y-4">
+            <div className="sige-card p-4">
+              <h3 className="font-bold mb-3">Margen por producto</h3>
+              <DataTable
+                columns={[
+                  { key: "sku", label: "SKU" },
+                  { key: "revenue", label: "Ingreso" },
+                  { key: "cost", label: "Costo" },
+                  { key: "margin", label: "Margen" },
+                  { key: "pct", label: "%" },
+                ]}
+                rows={margin.map((r: any) => ({
+                  sku: r.sku || r.product || "—",
+                  revenue: dual(r.revenue || r.sales, rate),
+                  cost: dual(r.cost, rate),
+                  margin: dual(r.margin || r.margin_amount, rate),
+                  pct: r.margin_percent || r.margin_pct || "—",
+                }))}
+              />
+            </div>
+            <div className="sige-card p-4">
+              <h3 className="font-bold mb-3">Detalle de utilidad bruta</h3>
+              <DataTable
+                columns={[
+                  { key: "sale", label: "Venta" },
+                  { key: "sku", label: "SKU" },
+                  { key: "qty", label: "Cant." },
+                  { key: "revenue", label: "Ingreso" },
+                  { key: "cost", label: "Costo" },
+                  { key: "margin", label: "Margen" },
+                ]}
+                rows={profitDetail.map((r: any) => ({
+                  sale: r.sale_number || r.sale || "—",
+                  sku: r.sku || "—",
+                  qty: r.quantity || r.qty || "—",
+                  revenue: dual(r.revenue || r.line_total, rate),
+                  cost: dual(r.cost || r.line_cost, rate),
+                  margin: dual(r.margin || r.margin_amount, rate),
+                }))}
+              />
+            </div>
+          </div>
+        )}
+
       </div>
     </>
   );

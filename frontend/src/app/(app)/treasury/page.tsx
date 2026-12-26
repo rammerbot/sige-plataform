@@ -13,9 +13,13 @@ import {
 } from "@/lib/api";
 import { getErrorMessage } from "@/lib/errors";
 import { swal } from "@/lib/swal";
+import { useExchangeRate } from "@/lib/useExchangeRate";
+import { DualAmount } from "@/components/ui/DualAmount";
+import { FreezeRateBar } from "@/components/ui/FreezeRateBar";
 
 export default function TreasuryPage() {
   const { companyId } = useAuth();
+  const { rate, mode, setMode, setRate, loading: rateLoading, meta: rateMeta } = useExchangeRate();
   const [accounts, setAccounts] = useState<Record<string, unknown>[]>([]);
   const [movements, setMovements] = useState<Record<string, unknown>[]>([]);
   const [loading, setLoading] = useState(false);
@@ -119,6 +123,24 @@ export default function TreasuryPage() {
   return (
     <>
       <TopBar title="Tesorería" />
+      <div className="px-6 pt-3 flex flex-wrap items-center gap-3 text-sm">
+        <span className="font-semibold text-gray-600">Tasa:</span>
+        <select className="sige-input !w-auto !py-1 text-sm font-semibold" value={mode} onChange={(e) => setMode(e.target.value as "bcv" | "manual")}>
+          <option value="bcv">BCV</option>
+          <option value="manual">Manual</option>
+        </select>
+        {mode === "manual" && (
+          <FreezeRateBar />
+        )}
+        <span className="text-xs text-gray-500 font-medium">
+          {rateLoading ? "Cargando…" : rate > 0 ? `1 USD = ${rate.toLocaleString("es-VE")} Bs` : rateMeta || "Sin tasa"}
+        </span>
+      </div>
+      <div className="border-b border-slate-200 bg-white px-6 py-2 text-sm">
+        <a href="/treasury/reconciliations" className="text-[#EF7522] hover:underline">
+          Conciliación bancaria →
+        </a>
+      </div>
       <div className="p-6 space-y-6 max-w-4xl">
         {error && <ErrorState message={error} onRetry={load} />}
         {loading ? (
@@ -133,7 +155,7 @@ export default function TreasuryPage() {
                   { key: "name", label: "Nombre" },
                   { key: "account_type", label: "Tipo" },
                   { key: "currency", label: "Moneda" },
-                  { key: "balance", label: "Saldo" },
+                  { key: "balance_dual", label: "Saldo (USD / Bs)" },
                 ]}
                 rows={accounts as Record<string, unknown>[]}
                 empty="Sin cuentas (ejecuta seed_demo)"

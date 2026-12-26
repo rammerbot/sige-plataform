@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useState, useMemo, useEffect } from "react";
 import { usePathname } from "next/navigation";
 import {
   LayoutDashboard,
@@ -28,6 +29,9 @@ import {
   Plug,
   Percent,
   Settings,
+  ChevronDown,
+  ChevronRight,
+  Search,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
@@ -52,7 +56,7 @@ const navGroups: NavGroup[] = [
     id: "supply",
     label: "Compras e inventario",
     items: [
-      { href: "/purchasing", label: "Órdenes de compra", icon: Truck },
+      { href: "/purchasing", label: "Órdenes de compra", icon: Truck, permission: "purchasing.view" },
       { href: "/suppliers", label: "Proveedores", icon: Building2 },
       { href: "/inventory", label: "Existencias", icon: Warehouse },
       { href: "/inventory/transfers", label: "Transferencias", icon: ArrowLeftRight },
@@ -68,8 +72,8 @@ const navGroups: NavGroup[] = [
       { href: "/receivables", label: "Cuentas por cobrar", icon: Wallet },
       { href: "/purchasing/payables", label: "Cuentas por pagar", icon: Wallet },
       { href: "/expenses", label: "Gastos", icon: Receipt },
-      { href: "/treasury", label: "Tesorería", icon: Landmark },
-      { href: "/commissions", label: "Comisiones", icon: Percent },
+      { href: "/treasury", label: "Tesorería", icon: Landmark, permission: "treasury.view" },
+      { href: "/commissions", label: "Comisiones", icon: Percent, permission: "commissions.view" },
     ],
   },
   {
@@ -86,16 +90,16 @@ const navGroups: NavGroup[] = [
     label: "Análisis",
     items: [
       { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
-      { href: "/reports", label: "Reportes", icon: BarChart3 },
+      { href: "/reports", label: "Reportes", icon: BarChart3, permission: "reports.view" },
     ],
   },
   {
     id: "specialized",
     label: "Especializados",
     items: [
-      { href: "/production", label: "Producción", icon: Factory },
-      { href: "/marketing", label: "Marketing", icon: Megaphone },
-      { href: "/imports", label: "Importaciones", icon: Upload },
+      { href: "/production", label: "Producción", icon: Factory, permission: "production.view" },
+      { href: "/marketing", label: "Marketing", icon: Megaphone, permission: "marketing.view" },
+      { href: "/imports", label: "Importaciones", icon: Upload, permission: "imports.manage" },
       { href: "/integrations", label: "Integraciones", icon: Plug, permission: "integrations.manage" },
       { href: "/notifications", label: "Notificaciones", icon: Bell },
       { href: "/audit", label: "Auditoría", icon: ScrollText, permission: "audit.view" },
@@ -147,6 +151,36 @@ function isActive(pathname: string, href: string) {
 export function Sidebar() {
   const pathname = usePathname();
   const { logout, user, hasPermission } = useAuth();
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>(() => {
+    const initial: Record<string, boolean> = {};
+    navGroups.forEach((g) => { initial[g.id] = true; });
+    return initial;
+  });
+  const [query, setQuery] = useState("");
+
+
+  // Expandir el grupo que contiene la ruta activa
+  useEffect(() => {
+    const activeGroup = navGroups.find((g) =>
+      g.items.some((i) => pathname === i.href || pathname.startsWith(i.href + "/"))
+    );
+    if (activeGroup) {
+      setCollapsed((prev) => ({ ...prev, [activeGroup.id]: false }));
+    }
+  }, [pathname]);
+
+  const toggle = (id: string) => setCollapsed((prev) => ({ ...prev, [id]: !prev[id] }));
+
+  const filteredGroups = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return navGroups;
+    return navGroups
+      .map((g) => ({
+        ...g,
+        items: g.items.filter((i) => i.label.toLowerCase().includes(q) || i.href.toLowerCase().includes(q)),
+      }))
+      .filter((g) => g.items.length > 0);
+  }, [query]);
 
   return (
     <aside className="w-60 shrink-0 bg-[#20272B] text-white flex flex-col min-h-screen shadow-xl">
@@ -162,12 +196,40 @@ export function Sidebar() {
         </div>
       </div>
 
+      <div className="px-3 py-2 border-b border-white/10">
+        <div className="relative">
+          <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-white/40" />
+          <input
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Buscar menú…"
+            className="w-full bg-white/10 border border-white/10 rounded-lg pl-8 pr-3 py-1.5 text-xs text-white placeholder:text-white/40 focus:outline-none focus:border-[#EF7522]"
+          />
+        </div>
+      </div>
+
       <nav className="flex-1 px-2.5 py-3 overflow-y-auto space-y-4">
-        {navGroups.map((group) => (
+        {(user?.is_platform_admin || user?.is_superuser) ? (
+          <div className="space-y-0.5">
+            <Link href="/platform" className="flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] font-medium bg-[#EF7522] text-white">
+              <Shield size={15} />
+              <span>Panel de plataforma</span>
+            </Link>
+          </div>
+        ) : (
+        <>
+        {filteredGroups.map((group) => (
           <div key={group.id}>
-            <div className="px-3 mb-1.5 text-[10px] font-bold uppercase tracking-wider text-white/35">
-              {group.label}
-            </div>
+            <button
+              type="button"
+              onClick={() => toggle(group.id)}
+              className="w-full flex items-center justify-between px-3 mb-1.5 text-[10px] font-bold uppercase tracking-wider text-white/35 hover:text-white/60"
+            >
+              <span>{group.label}</span>
+              {collapsed[group.id] ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
+            </button>
+            {!collapsed[group.id] && (
             <div className="space-y-0.5">
               {group.items
                 .filter((item) => !item.permission || hasPermission(item.permission))
@@ -191,8 +253,11 @@ export function Sidebar() {
                 );
               })}
             </div>
+            )}
           </div>
         ))}
+        </>
+        )}
       </nav>
 
       <div className="px-3 py-3 border-t border-white/10 bg-black/20">

@@ -17,6 +17,9 @@ import {
 } from "@/lib/api";
 import { getErrorMessage } from "@/lib/errors";
 import { swal } from "@/lib/swal";
+import { useExchangeRate } from "@/lib/useExchangeRate";
+import { DualAmount } from "@/components/ui/DualAmount";
+import { FreezeRateBar } from "@/components/ui/FreezeRateBar";
 
 type Session = Record<string, unknown> & {
   id?: string;
@@ -68,6 +71,7 @@ function money(v: unknown, currency = "VES") {
 
 export default function CashPage() {
   const { companyId } = useAuth();
+  const { rate, mode, setMode, setRate, loading: rateLoading, meta: rateMeta, loadBcv } = useExchangeRate();
   const [registers, setRegisters] = useState<Record<string, unknown>[]>([]);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [registerId, setRegisterId] = useState("");
@@ -265,6 +269,9 @@ export default function CashPage() {
     return (
       <div>
         <TopBar title="Caja" />
+      <div className="px-6 pt-4">
+        <FreezeRateBar />
+      </div>
         <LoadingState message="Cargando cajas y sesiones…" />
       </div>
     );
@@ -296,13 +303,13 @@ export default function CashPage() {
             Hay una sesión <strong>abierta</strong>
             {openSession.cash_register_code ? ` en ${openSession.cash_register_code}` : ""}.
             Esperado actual:{" "}
-            <strong>
-              {money(
-                (openSession.summary as Record<string, unknown>)?.expected_cash ??
-                  openSession.expected_cash,
-                currency
-              )}
-            </strong>
+            <DualAmount
+              amount={(openSession.summary as Record<string, unknown>)?.expected_cash ?? openSession.expected_cash}
+              currency={currency}
+              rate={rate}
+              className="inline-block"
+              compact
+            />
           </p>
         ) : (
           <div className="flex flex-wrap items-end gap-3">

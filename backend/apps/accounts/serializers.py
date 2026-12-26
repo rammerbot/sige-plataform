@@ -21,10 +21,21 @@ class UserSerializer(serializers.ModelSerializer):
             "is_platform_admin",
             "preferred_language",
             "timezone",
+            "password",
             "date_joined",
         ]
         read_only_fields = ["id", "is_platform_admin", "date_joined"]
+        extra_kwargs = {"password": {"write_only": True, "required": False}}
 
+
+
+    def update(self, instance, validated_data):
+        password = validated_data.pop("password", None)
+        user = super().update(instance, validated_data)
+        if password:
+            user.set_password(password)
+            user.save(update_fields=["password"])
+        return user
 
 class MembershipSerializer(serializers.ModelSerializer):
     tenant_name = serializers.CharField(source="tenant.name", read_only=True)

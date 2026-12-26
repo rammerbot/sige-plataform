@@ -18,3 +18,17 @@ class AuditService:
             ip_address=ip or None,
             user_agent=ua,
         )
+
+
+    @staticmethod
+    def log_critical(company, actor, action, entity, message="", extra=None):
+        """Atajo para acciones críticas (fiscal, stock, conciliación)."""
+        return AuditService.log(
+            company=company,
+            actor=actor,
+            action=action,
+            entity_type=entity.__class__.__name__,
+            entity_id=str(getattr(entity, "id", "")),
+            message=message,
+            payload=extra or {},
+        )

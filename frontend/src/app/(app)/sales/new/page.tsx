@@ -22,6 +22,7 @@ import {
 } from "@/lib/api";
 import { getErrorMessage } from "@/lib/errors";
 import { swal } from "@/lib/swal";
+import { usePaymentLogic, type PayMode, type PayLine } from "@/hooks/usePaymentLogic";
 
 type CartLine = {
   productId: string;
@@ -31,16 +32,6 @@ type CartLine = {
   unitPriceUsd: number;
   taxRate: number;
   discountPercent: number;
-};
-
-type PayMode = "full" | "partial" | "credit";
-
-type PayLine = {
-  id: string;
-  payment_method: string;
-  currency: "USD" | "VES";
-  amount: string;
-  reference: string;
 };
 
 function money(n: number, digits = 2) {
@@ -77,11 +68,6 @@ export default function NewSalePage() {
   const [rate, setRate] = useState(0);
   const [rateMeta, setRateMeta] = useState("");
   const [rateLoading, setRateLoading] = useState(false);
-
-  const [payMode, setPayMode] = useState<PayMode>("full");
-  const [payLines, setPayLines] = useState<PayLine[]>([
-    { id: "1", payment_method: "", currency: "USD", amount: "", reference: "" },
-  ]);
 
   const [submitting, setSubmitting] = useState(false);
   const [loadingCatalog, setLoadingCatalog] = useState(false);
@@ -242,8 +228,14 @@ export default function NewSalePage() {
 
   const addProduct = (p: Record<string, unknown>) => {
     const id = String(p.id);
+    const available = stockMap[id] ?? 0;
     setCart((prev) => {
       const idx = prev.findIndex((l) => l.productId === id);
+      const currentQty = idx >= 0 ? prev[idx].quantity : 0;
+      if (currentQty + 1 > available) {
+        swal.toast(`Stock insuficiente: disponible ${available}`, "warning");
+        return prev;
+      }
       if (idx >= 0) {
         const next = [...prev];
         next[idx] = { ...next[idx], quantity: next[idx].quantity + 1 };
@@ -266,10 +258,15 @@ export default function NewSalePage() {
   };
 
   const updateQty = (productId: string, quantity: number) => {
+    const available = stockMap[productId] ?? 0;
+    const clamped = Math.min(Math.max(0, quantity), available);
+    if (quantity > available) {
+      swal.toast(`Stock máximo: ${available}`, "warning");
+    }
     setCart((prev) =>
       prev
         .map((l) =>
-          l.productId === productId ? { ...l, quantity: Math.max(0, quantity) } : l
+          l.productId === productId ? { ...l, quantity: clamped } : l
         )
         .filter((l) => l.quantity > 0)
     );
@@ -300,6 +297,9 @@ export default function NewSalePage() {
     return { subUsd, discountUsd, taxUsd, totalUsd, totalBs: totalUsd * r };
   }, [cart, rate]);
 
+  const payment = usePaymentLogic({ totalUsd: totals.totalUsd, rate });
+  const { payMode, setPayMode, payLines, setPayLines, payLinesUsdTotal, updateLine, addLine, removeLine, resetLines } = payment;
+
   const updateDiscount = (productId: string, discountPercent: number) => {
     const maxDisc = parseFloat(String(companySettings?.max_line_discount_percent ?? 20)) || 20;
     const d = Math.min(Math.max(0, discountPercent), 100);
@@ -325,10 +325,6 @@ export default function NewSalePage() {
   const lineUsd = (line: PayLine) =>
     toUsd(parseFloat(line.amount || "0") || 0, line.currency);
 
-  const payLinesUsdTotal = useMemo(() => {
-    return payLines.reduce((acc, line) => acc + lineUsd(line), 0);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [payLines, rate]);
 
   /** Convierte USD a la moneda de la línea para mostrar/editar. */
   const usdToCurrency = (usd: number, currency: "USD" | "VES") => {
@@ -341,168 +337,6 @@ export default function NewSalePage() {
    * Redistribuye el saldo restante en la última línea (excepto si se edita esa).
    * Nunca permite que la suma en USD supere el total de la venta.
    */
-  const redistribute = (
-    lines: PayLine[],
-    editedId: string | null,
-    targetTotalUsd: number
-  ): PayLine[] => {
-    if (targetTotalUsd < 0) targetTotalUsd = 0;
-    const result = lines.map((l) => ({ ...l }));
-    if (!result.length) return result;
-
-    // Suma de todas menos la última
-    const lastIdx = result.length - 1;
-    let sumBefore = 0;
-    for (let i = 0; i < lastIdx; i++) {
-      sumBefore += lineUsd(result[i]);
-    }
-    // Si la línea editada es la última, solo clamp de las anteriores ya está;
-    // clamp de la última al restante respecto a las anteriores.
-    if (editedId && result[lastIdx].id === editedId) {
-      const maxLast = Math.max(targetTotalUsd - sumBefore, 0);
-      const cur = lineUsd(result[lastIdx]);
-      if (cur > maxLast + 1e-9) {
-        const disp = usdToCurrency(maxLast, result[lastIdx].currency);
-        result[lastIdx] = {
-          ...result[lastIdx],
-          amount: disp > 0 ? String(Number(disp.toFixed(4))) : "",
-        };
-      }
-      return result;
-    }
-
-    // Resto automático en la última línea (exacto al total; el usuario puede subir la última a mano para vuelto)
-    const rest = Math.max(totals.totalUsd - sumBefore, 0);
-    const last = result[lastIdx];
-    // Solo auto-rellenar si la última está vacía o era el residual previo
-    const disp = usdToCurrency(rest, last.currency);
-    result[lastIdx] = {
-      ...last,
-      amount: rest > 1e-9 ? String(Number(disp.toFixed(4))) : "",
-    };
-    return result;
-  };
-
-  const clampLineAmount = (
-    lines: PayLine[],
-    id: string,
-    rawAmount: string,
-    targetTotalUsd: number
-  ): PayLine[] => {
-    const idx = lines.findIndex((l) => l.id === id);
-    if (idx < 0) return lines;
-    const next = lines.map((l) => ({ ...l }));
-    const line = next[idx];
-    let amt = parseFloat(rawAmount || "0") || 0;
-    if (amt < 0) amt = 0;
-
-    const lastIdx = next.length - 1;
-    // Las líneas previas (y medias) no cuentan el último saldo automático como “ocupado”
-    // salvo que estemos editando la última.
-    let others = 0;
-    for (let i = 0; i < next.length; i++) {
-      if (i === idx) continue;
-      if (idx !== lastIdx && i === lastIdx) continue; // último se recalculará
-      others += lineUsd(next[i]);
-    }
-    const maxUsd = Math.max(targetTotalUsd - others, 0);
-    let usd = toUsd(amt, line.currency);
-    if (usd > maxUsd + 1e-9) {
-      usd = maxUsd;
-      amt = usdToCurrency(maxUsd, line.currency);
-    }
-    next[idx] = {
-      ...line,
-      amount: amt > 0 ? String(Number(amt.toFixed(4))) : "",
-    };
-    return next;
-  };
-
-  const paymentCeiling = () => {
-    // Parcial: no superar total. Contado: techo alto para permitir vuelto en última línea.
-    if (payMode === "partial") return totals.totalUsd;
-    return totals.totalUsd * 20; // permite sobrante (vuelto)
-  };
-
-  const updatePayLine = (id: string, patch: Partial<PayLine>) => {
-    setPayLines((prev) => {
-      let next = prev.map((l) => {
-        if (l.id !== id) return l;
-        const merged = { ...l, ...patch };
-        if (patch.payment_method) {
-          const m = payMethods.find((x) => String(x.id) === patch.payment_method);
-          if (m?.currency) {
-            merged.currency =
-              String(m.currency).toUpperCase() === "VES" ? "VES" : "USD";
-          }
-        }
-        return merged;
-      });
-
-      // Si cambió moneda, reconvertir monto mostrado manteniendo USD equivalente si es posible
-      if (patch.currency) {
-        const idx = next.findIndex((l) => l.id === id);
-        if (idx >= 0) {
-          const old = prev.find((l) => l.id === id);
-          if (old) {
-            const usd = lineUsd(old);
-            const disp = usdToCurrency(usd, next[idx].currency);
-            next[idx] = {
-              ...next[idx],
-              amount: usd > 0 ? String(Number(disp.toFixed(4))) : next[idx].amount,
-            };
-          }
-        }
-      }
-
-      if (patch.amount !== undefined) {
-        next = clampLineAmount(next, id, patch.amount, paymentCeiling());
-        next = redistribute(next, id, paymentCeiling());
-      } else if (patch.currency || patch.payment_method) {
-        next = redistribute(next, null, paymentCeiling());
-      }
-      return next;
-    });
-  };
-
-  const onPayAmountChange = (id: string, value: string) => {
-    updatePayLine(id, { amount: value });
-  };
-
-  const addPayLine = () => {
-    const first = nonCreditMethods[0];
-    setPayLines((prev) => {
-      const next = [
-        ...prev,
-        {
-          id: String(Date.now()),
-          payment_method: first ? String(first.id) : "",
-          currency: (
-            first && String(first.currency || "").toUpperCase() === "VES"
-              ? "VES"
-              : "USD"
-          ) as "USD" | "VES",
-          amount: "",
-          reference: "",
-        },
-      ];
-      return redistribute(next, null, paymentCeiling());
-    });
-  };
-
-  const removePayLine = (id: string) => {
-    setPayLines((prev) => {
-      const next = prev.length <= 1 ? prev : prev.filter((l) => l.id !== id);
-      return redistribute(next, null, paymentCeiling());
-    });
-  };
-
-  // Si cambia el total del ticket o la tasa, rebalancear última línea
-  useEffect(() => {
-    if (step !== 2 || payMode === "credit") return;
-    setPayLines((prev) => redistribute(prev, null, paymentCeiling()));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [totals.totalUsd, rate, step, payMode]);
 
   const goToPayment = async () => {
     if (!companyId || !branchId) {
@@ -717,10 +551,74 @@ export default function NewSalePage() {
       )
     : "Sin cliente";
 
+
+  // Atajos de teclado
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement;
+      const isInput = target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT";
+
+      // F2: enfocar búsqueda (solo paso 1)
+      if (e.key === "F2") {
+        e.preventDefault();
+        if (step === 1) {
+          const input = document.querySelector<HTMLInputElement>('input[placeholder*="Buscar"]');
+          input?.focus();
+          input?.select();
+        }
+        return;
+      }
+
+      // Escape: volver al paso 1 si estamos en paso 2
+      if (e.key === "Escape" && step === 2 && !isInput) {
+        e.preventDefault();
+        setStep(1);
+        return;
+      }
+
+      // Enter en búsqueda: agregar primer producto filtrado
+      if (e.key === "Enter" && isInput && (target as HTMLInputElement).placeholder?.includes("Buscar")) {
+        e.preventDefault();
+        if (filteredProducts.length > 0) {
+          addProduct(filteredProducts[0]);
+          setSearch("");
+        }
+        return;
+      }
+
+      // Ctrl+Enter: ir a cobro si hay items
+      if (e.key === "Enter" && e.ctrlKey && step === 1 && cart.length > 0) {
+        e.preventDefault();
+        setStep(2);
+        return;
+      }
+
+      // + / - para ajustar cantidad del último ítem (cuando no está en input)
+      if (!isInput && (e.key === "+" || e.key === "=")) {
+        e.preventDefault();
+        if (cart.length > 0) {
+          const last = cart[cart.length - 1];
+          updateQty(last.productId, last.quantity + 1);
+        }
+        return;
+      }
+      if (!isInput && e.key === "-") {
+        e.preventDefault();
+        if (cart.length > 0) {
+          const last = cart[cart.length - 1];
+          updateQty(last.productId, last.quantity - 1);
+        }
+        return;
+      }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [step, cart, filteredProducts]);
+
   return (
     <>
       <TopBar title="Punto de venta" />
-      <div className="p-5 md:p-6 max-w-[1600px] mx-auto space-y-5">
+      <div className="p-3 md:p-4 max-w-[1600px] mx-auto space-y-3">
         {/* Step indicator */}
         <div className="flex items-center gap-3">
           <div
@@ -752,9 +650,9 @@ export default function NewSalePage() {
 
         {/* ========== STEP 1 ========== */}
         {step === 1 && (
-          <div className="space-y-5">
+          <div className="space-y-3">
             {/* Context card */}
-            <section className="sige-card p-5 space-y-4">
+            <section className="sige-card p-3 space-y-2">
               <div className="flex justify-between items-center gap-2 flex-wrap">
                 <h2 className="sige-title text-base">Datos de la venta</h2>
                 {sellerLabel && (
@@ -763,7 +661,7 @@ export default function NewSalePage() {
                   </span>
                 )}
               </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+              <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-2">
                 <div>
                   <label className="sige-label">Cliente *</label>
                   <select
@@ -917,14 +815,17 @@ export default function NewSalePage() {
             </section>
 
             {/* Products + cart */}
-            <div className="grid grid-cols-1 xl:grid-cols-5 gap-5 min-h-[28rem]">
+            <div className="grid grid-cols-1 xl:grid-cols-5 gap-3 min-h-[20rem]">
               {/* Catalog */}
-              <section className="xl:col-span-3 sige-card flex flex-col overflow-hidden min-h-[24rem]">
-                <div className="p-4 border-b border-gray-100 space-y-3 bg-gradient-to-b from-white to-gray-50/40">
-                  <h2 className="sige-title text-base">Catálogo</h2>
+              <section className="xl:col-span-3 sige-card flex flex-col overflow-hidden min-h-[18rem]">
+                <div className="p-2 border-b border-gray-100 space-y-2 bg-gradient-to-b from-white to-gray-50/40">
+                  <div className="flex items-center justify-between">
+                    <h2 className="sige-title text-base">Catálogo</h2>
+                    <span className="text-[10px] font-bold text-gray-400">F2 buscar · Enter agregar · Ctrl+Enter cobrar</span>
+                  </div>
                   <input
                     autoFocus
-                    className="sige-input font-medium text-base !py-3"
+                    className="sige-input font-medium text-sm !py-2"
                     placeholder="Buscar por nombre, SKU o código de barras…"
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
@@ -947,7 +848,7 @@ export default function NewSalePage() {
                     </span>
                   </div>
                 </div>
-                <div className="flex-1 overflow-y-auto max-h-[32rem]">
+                <div className="flex-1 overflow-y-auto max-h-[24rem]">
                   {loadingCatalog && (
                     <div className="p-10 text-center text-sm font-medium text-gray-400">
                       Cargando catálogo…
@@ -1003,7 +904,7 @@ export default function NewSalePage() {
               </section>
 
               {/* Ticket */}
-              <section className="xl:col-span-2 sige-card flex flex-col overflow-hidden shadow-lg shadow-orange-100/30 min-h-[24rem]">
+              <section className="xl:col-span-2 sige-card flex flex-col overflow-hidden shadow-lg shadow-orange-100/30 min-h-[18rem]">
                 <div className="px-5 py-4 border-b border-gray-100 flex justify-between items-center bg-white">
                   <div>
                     <h2 className="sige-title text-base">Ticket</h2>
@@ -1013,11 +914,11 @@ export default function NewSalePage() {
                     {cart.length} ítems
                   </span>
                 </div>
-                <div className="flex-1 overflow-y-auto max-h-[22rem]">
+                <div className="flex-1 overflow-y-auto max-h-[16rem]">
                   {cart.map((l) => (
                     <div
                       key={l.productId}
-                      className="px-5 py-3.5 border-b border-gray-100 space-y-2"
+                      className="px-3 py-2 border-b border-gray-100 space-y-1"
                     >
                       <div className="flex justify-between gap-2">
                         <div className="font-bold text-sm text-[#20272B] leading-snug">
@@ -1109,7 +1010,7 @@ export default function NewSalePage() {
                     </div>
                   )}
                 </div>
-                <div className="border-t border-gray-100 p-5 space-y-3 bg-gray-50/90">
+                <div className="border-t border-gray-100 p-3 space-y-2 bg-gray-50/90">
                   {totals.discountUsd > 0 && (
                     <div className="flex justify-between text-sm font-semibold text-emerald-700">
                       <span>Descuentos</span>
@@ -1147,11 +1048,16 @@ export default function NewSalePage() {
 
         {/* ========== STEP 2 ========== */}
         {step === 2 && (
-          <div className="space-y-5">
+          <div className="space-y-3">
             <div className="grid grid-cols-1 lg:grid-cols-5 gap-5">
               {/* Summary */}
-              <section className="lg:col-span-2 sige-card p-5 space-y-4 h-fit">
-                <h2 className="sige-title text-base">Resumen del ticket</h2>
+              <section className="lg:col-span-2 sige-card p-5 space-y-4 h-fit lg:sticky lg:top-4 shadow-lg border-2 border-[#EF7522]/20">
+                <div className="flex items-center justify-between">
+                  <h2 className="sige-title text-base">Resumen del ticket</h2>
+                  <span className="text-xs font-bold bg-[#EF7522]/10 text-[#EF7522] px-2 py-1 rounded-full">
+                    {cart.length} ítem{cart.length !== 1 ? "s" : ""}
+                  </span>
+                </div>
                 <div className="rounded-xl bg-gray-50 border border-gray-100 p-4 space-y-2 text-sm">
                   <div className="flex justify-between">
                     <span className="font-semibold text-gray-500">Cliente</span>
@@ -1204,7 +1110,7 @@ export default function NewSalePage() {
               </section>
 
               {/* Payment */}
-              <section className="lg:col-span-3 sige-card p-6 space-y-6">
+              <section className="lg:col-span-3 sige-card p-4 space-y-4">
                 <div>
                   <h2 className="sige-title text-base mb-1">Cobro</h2>
                   <p className="text-sm font-medium text-gray-500">
@@ -1268,7 +1174,7 @@ export default function NewSalePage() {
                     {payLines.map((line, idx) => (
                       <div
                         key={line.id}
-                        className="rounded-2xl border border-gray-200 bg-white p-4 space-y-3 shadow-sm"
+                        className="rounded-xl border border-gray-200 bg-white p-3 space-y-2 shadow-sm"
                       >
                         <div className="flex items-center justify-between">
                           <span className="text-xs font-bold uppercase tracking-wide text-gray-400">
@@ -1284,7 +1190,7 @@ export default function NewSalePage() {
                             </button>
                           )}
                         </div>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="grid grid-cols-2 gap-2">
                           <div>
                             <label className="sige-label">Método</label>
                             <select

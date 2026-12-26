@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 from django.db import transaction
+from apps.invoicing.providers import get_provider
 from django.utils import timezone
 from django.core.exceptions import ValidationError
 from django.db.models import F
@@ -173,6 +174,26 @@ class FiscalEngine:
 
         # Auditoría
         cls._audit(doc, user, "fiscal.issue")
+
+        # Envío a proveedor digital si está configurado
+        try:
+            from apps.invoicing.models import EmissionProvider
+            provider_model = EmissionProvider.objects.filter(
+                company=company, is_default=True, is_active=True
+            ).first()
+            if provider_model:
+                adapter = get_provider(provider_model)
+                if adapter:
+                    result = adapter.send_document(doc)
+                    doc.meta = doc.meta or {}
+                    doc.meta["provider_result"] = result
+                    if result.get("success"):
+                        doc.external_id = result.get("external_id") or ""
+                    else:
+                        doc.meta["provider_error"] = result.get("error")
+                    doc.save(update_fields=["meta", "external_id", "updated_at"])
+        except Exception:
+            pass  # no bloquear la emisión local
 
         return doc
 

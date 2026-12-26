@@ -37,11 +37,24 @@ def _branch(request):
 
 
 class DashboardView(APIView):
+    """
+    Dashboard gerencial.
+    Query params: branch_id, date_from, date_to, currency
+    Empresa vía X-Company-ID.
+    """
     permission_classes = [IsAuthenticatedAndActive, IsTenantMember]
 
     def get(self, request):
         company = _require_company(request)
-        data = DashboardService.snapshot(company, branch_id=_branch(request))
+        df, dt = _dates(request)
+        currency = request.query_params.get("currency") or None
+        data = DashboardService.snapshot(
+            company,
+            branch_id=_branch(request),
+            date_from=df,
+            date_to=dt,
+            currency=currency,
+        )
         return Response(data)
 
 
@@ -125,13 +138,58 @@ class FinancialOverviewView(APIView):
         return Response(FinancialReportService.overview(company, df, dt, _branch(request)))
 
 
+
+
+class GrossProfitDetailView(APIView):
+    """Utilidad bruta línea a línea con costo histórico."""
+    permission_classes = [IsAuthenticatedAndActive, IsTenantMember]
+
+    def get(self, request):
+        company = _require_company(request)
+        df, dt = _dates(request)
+        limit = int(request.query_params.get("limit", 200))
+        return Response(
+            SalesReportService.gross_profit_detail(
+                company, df, dt, _branch(request), limit=limit
+            )
+        )
+
+
+class ReceivablesAgingView(APIView):
+    """Antigüedad de cartera CxC."""
+    permission_classes = [IsAuthenticatedAndActive, IsTenantMember]
+
+    def get(self, request):
+        company = _require_company(request)
+        as_of = request.query_params.get("as_of")
+        return Response(
+            FinancialReportService.receivables_aging(
+                company, as_of=as_of, branch_id=_branch(request)
+            )
+        )
+
+
+class PayablesAgingView(APIView):
+    """Antigüedad de cuentas por pagar."""
+    permission_classes = [IsAuthenticatedAndActive, IsTenantMember]
+
+    def get(self, request):
+        company = _require_company(request)
+        as_of = request.query_params.get("as_of")
+        return Response(
+            FinancialReportService.payables_aging(
+                company, as_of=as_of, branch_id=_branch(request)
+            )
+        )
+
+
 class CashFlowView(APIView):
     permission_classes = [IsAuthenticatedAndActive, IsTenantMember]
 
     def get(self, request):
         company = _require_company(request)
         df, dt = _dates(request)
-        return Response(FinancialReportService.cash_flow(company, df, dt))
+        return Response(FinancialReportService.cash_flow(company, df, dt, _branch(request)))
 
 
 class CustomersReportView(APIView):

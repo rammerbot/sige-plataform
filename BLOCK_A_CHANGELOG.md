@@ -481,3 +481,59 @@ open → counting → review → approved | cancelled
 - Ajuste CxC y comisión prorrateada
 - NC borrador si resolution=credit_note
 - Estados RETURNED / PARTIALLY_RETURNED
+
+---
+
+## Bloque A punto 14 – Reportes financieros reales
+
+### Utilidad bruta
+- Costo histórico `SaleLine.unit_cost` (capturado al confirmar)
+- Cantidad neta = quantity − quantity_returned
+- `GET /reports/sales/margin/`
+- `GET /reports/financial/gross-profit/?limit=200` (detalle por línea)
+
+### Flujo de caja
+- Caja POS (`CashMovement` affects_cash) + tesorería
+- Entradas / salidas / neto + serie diaria
+- `GET /reports/financial/cash-flow/`
+
+### Antigüedad de cartera
+- Buckets: no vencido, 1-30, 31-60, 61-90, 90+
+- `GET /reports/financial/receivables-aging/?as_of=YYYY-MM-DD`
+- CxP: `GET /reports/financial/payables-aging/`
+
+---
+
+## Bloque A punto 15 – Dashboard gerencial con filtros
+
+### API
+`GET /api/v1/reports/dashboard/?branch_id=&date_from=&date_to=&currency=`
+
+### Respuesta
+- filters (empresa, sucursal, período, moneda)
+- kpis (ventas, margen, cobrado, CxC/CxP, flujo neto, stock bajo, clientes)
+- series diarias, top_products, receivables_aging, cash_flow, sales_by_currency
+
+### Front
+- Filtros sucursal / fechas / moneda + presets Hoy·7d·30d·Mes
+- Gráficos: ventas, top productos, antigüedad cartera
+
+---
+
+## Bloque A punto 16 – Conciliación bancaria usable
+
+### Flujo
+start → movimientos del período → mark/unmark → refresh → complete | cancel
+
+### API
+- POST /treasury/reconciliations/
+- GET  /treasury/reconciliations/{id}/summary/
+- GET  /treasury/reconciliations/{id}/movements/?unreconciled=1
+- POST /treasury/reconciliations/{id}/mark/
+- POST /treasury/reconciliations/{id}/mark-all/
+- POST /treasury/reconciliations/{id}/refresh/
+- POST /treasury/reconciliations/{id}/complete/  {force?}
+- POST /treasury/reconciliations/{id}/cancel/
+
+### Front
+- /treasury/reconciliations

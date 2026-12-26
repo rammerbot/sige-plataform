@@ -10,6 +10,7 @@ import {
   markNotificationRead,
 } from "@/lib/api";
 import { getErrorMessage } from "@/lib/errors";
+import { sendTestEmail } from "@/lib/api";
 import { swal } from "@/lib/swal";
 
 export default function NotificationsPage() {
@@ -67,6 +68,22 @@ export default function NotificationsPage() {
   return (
     <>
       <TopBar title="Notificaciones" />
+      <div className="px-6 pt-4">
+        <button
+          type="button"
+          className="sige-btn-ghost text-sm"
+          onClick={async () => {
+            try {
+              const r = await sendTestEmail();
+              await swal.success("Prueba enviada", `Destino: ${r.to}`);
+            } catch (e) {
+              await swal.error("Error", getErrorMessage(e));
+            }
+          }}
+        >
+          Enviar correo de prueba
+        </button>
+      </div>
       <div className="p-6 space-y-4 max-w-3xl">
         <div className="flex flex-wrap gap-3 items-center justify-between">
           <label className="text-sm font-semibold flex items-center gap-2">

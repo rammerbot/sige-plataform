@@ -1,5 +1,7 @@
 "use client";
 
+import { ReactNode } from "react";
+
 export function DataTable({
   columns,
   rows,
@@ -42,13 +44,21 @@ export function DataTable({
                 }
                 onClick={() => onRowClick?.(row)}
               >
-                {columns.map((c) => (
-                  <td key={c.key} className="px-4 py-3 text-[#20272B] whitespace-nowrap">
-                    {row[c.key] === null || row[c.key] === undefined
-                      ? "—"
-                      : String(row[c.key])}
-                  </td>
-                ))}
+                {columns.map((c) => {
+                  const val = row[c.key];
+                  let content: ReactNode;
+                  if (val === null || val === undefined) content = "—";
+                  else if (typeof val === "object" && val !== null && "$$typeof" in (val as object)) {
+                    content = val as ReactNode;
+                  } else {
+                    content = String(val);
+                  }
+                  return (
+                    <td key={c.key} className="px-4 py-3 text-[#20272B] whitespace-nowrap">
+                      {content}
+                    </td>
+                  );
+                })}
               </tr>
             ))}
           </tbody>

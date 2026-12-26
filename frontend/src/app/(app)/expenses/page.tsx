@@ -14,6 +14,9 @@ import {
 } from "@/lib/api";
 import { getErrorMessage } from "@/lib/errors";
 import { swal } from "@/lib/swal";
+import { useExchangeRate } from "@/lib/useExchangeRate";
+import { DualAmount } from "@/components/ui/DualAmount";
+import { FreezeRateBar } from "@/components/ui/FreezeRateBar";
 
 export default function ExpensesPage() {
   const { companyId, branchId } = useAuth();
@@ -41,11 +44,17 @@ export default function ExpensesPage() {
     ])
       .then(([ex, cats, accs]) => {
         setRows(
-          (ex as Record<string, unknown>[]).map((e) => ({
+          (ex as Record<string, unknown>[]).map((e) => {
+          const cur = String(e.currency || "USD").toUpperCase();
+          const amt = Number(e.amount || 0);
+          const usd = cur === "VES" || cur === "BS" ? (rate > 0 ? amt / rate : 0) : amt;
+          const bs = cur === "USD" ? (rate > 0 ? amt * rate : 0) : amt;
+          return {
             id: e.id,
             number: e.number,
             description: e.description,
             amount: e.amount,
+            amount_dual: rate > 0 ? `${usd.toFixed(2)} USD / ${bs.toFixed(2)} Bs` : String(e.amount),
             currency: e.currency,
             status: e.status,
             date: e.expense_date,
@@ -122,6 +131,19 @@ export default function ExpensesPage() {
   return (
     <>
       <TopBar title="Gastos operativos" />
+      <div className="px-6 pt-3 flex flex-wrap items-center gap-3 text-sm">
+        <span className="font-semibold text-gray-600">Tasa:</span>
+        <select className="sige-input !w-auto !py-1 text-sm font-semibold" value={mode} onChange={(e) => setMode(e.target.value as "bcv" | "manual")}>
+          <option value="bcv">BCV</option>
+          <option value="manual">Manual</option>
+        </select>
+        {mode === "manual" && (
+          <FreezeRateBar />
+        )}
+        <span className="text-xs text-gray-500 font-medium">
+          {rateLoading ? "Cargando…" : rate > 0 ? `1 USD = ${rate.toLocaleString("es-VE")} Bs` : rateMeta || "Sin tasa"}
+        </span>
+      </div>
       <div className="p-6 space-y-5 max-w-4xl">
         <form onSubmit={onCreate} className="sige-card p-5 space-y-3">
           <h2 className="sige-title text-base">Nuevo gasto</h2>
@@ -174,7 +196,7 @@ export default function ExpensesPage() {
             columns={[
               { key: "number", label: "Número" },
               { key: "description", label: "Descripción" },
-              { key: "amount", label: "Monto" },
+              { key: "amount_dual", label: "Monto (USD / Bs)" },
               { key: "currency", label: "Moneda" },
               { key: "status", label: "Estado" },
               { key: "date", label: "Fecha" },

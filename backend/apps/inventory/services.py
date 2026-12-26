@@ -409,6 +409,7 @@ class InventoryService:
     @classmethod
     @transaction.atomic
     def create_initial_stock(cls, *, company, warehouse, product, quantity, unit_cost, user=None, variant=None):
+        # Audit will be logged after document creation
         """Inventario inicial (entrada con documento)."""
         from datetime import date
 

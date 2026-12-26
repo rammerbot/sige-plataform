@@ -6,17 +6,24 @@ from django.db.models import Q
 from apps.core.tenant_resolve import resolve_tenant_context
 from apps.companies.models import Company, CompanySettings
 from apps.companies.serializers import CompanySerializer, CompanySettingsSerializer
-from apps.core.permissions import IsAuthenticatedAndActive, IsTenantMember
+from apps.core.permissions import IsAuthenticatedAndActive, IsTenantMember, IsPlatformAdmin
 
 
-class CompanyViewSet(viewsets.ReadOnlyModelViewSet):
+class CompanyViewSet(viewsets.ModelViewSet):
+    """
+    Empresas del tenant en contexto.
+    Lectura para miembros; escritura solo para platform admin.
+    """
     """
     Empresas del tenant en contexto.
     Filtra estrictamente por tenant del request (aislamiento RB-001).
     """
 
     serializer_class = CompanySerializer
-    permission_classes = [IsAuthenticatedAndActive, IsTenantMember]
+    def get_permissions(self):
+        if self.action in ("create", "update", "partial_update", "destroy"):
+            return [IsAuthenticatedAndActive(), IsPlatformAdmin()]
+        return [IsAuthenticatedAndActive(), IsTenantMember()]
     lookup_field = "id"
 
     def get_queryset(self):
