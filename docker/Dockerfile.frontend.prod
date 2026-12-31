@@ -1,21 +1,28 @@
-# SIGE Frontend – producción (Next.js standalone)
-FROM node:20-alpine AS builder
+# SIGE Frontend – producción
+# Usa Debian slim (más estable que Alpine con npm/next/swc)
+FROM node:20-bookworm-slim AS builder
 
 WORKDIR /app
 
-RUN apk add --no-cache libc6-compat
-
-# No fijar NODE_ENV=production aquí: evita omisiones raras en install
 ENV NEXT_TELEMETRY_DISABLED=1
+ENV NPM_CONFIG_UPDATE_NOTIFIER=false
+ENV NPM_CONFIG_FUND=false
+# Evita picos de memoria en máquinas pequeñas
+ENV NODE_OPTIONS=--max-old-space-size=1536
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
 
 COPY package.json package-lock.json* ./
 
-# Instalar TODAS las deps (next está en dependencies; el binario va a node_modules/.bin)
-RUN npm install --include=dev --no-audit --no-fund \
- && test -x node_modules/.bin/next \
- && node_modules/.bin/next --version
+# Instalar dependencias (reintentos suaves ante fallos de red)
+RUN set -eux; \
+    npm install --no-audit --no-fund --fetch-retries=5 --fetch-retry-mintimeout=20000 --fetch-retry-maxtimeout=120000; \
+    test -f node_modules/next/package.json; \
+    test -x node_modules/.bin/next; \
+    node_modules/.bin/next --version
 
-# Código fuente (node_modules del host NO debe venir en el contexto → .dockerignore)
 COPY . .
 
 ARG NEXT_PUBLIC_API_URL=https://sige.rammerbot.com/api/v1
@@ -23,7 +30,7 @@ ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
 
 RUN node_modules/.bin/next build
 
-FROM node:20-alpine AS runner
+FROM node:20-bookworm-slim AS runner
 
 WORKDIR /app
 
@@ -32,9 +39,10 @@ ENV NEXT_TELEMETRY_DISABLED=1
 ENV PORT=3000
 ENV HOSTNAME=0.0.0.0
 
-RUN apk add --no-cache libc6-compat \
- && addgroup --system --gid 1001 nodejs \
- && adduser --system --uid 1001 nextjs
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --system --gid 1001 nodejs \
+    && useradd --system --uid 1001 --gid nodejs nextjs
 
 COPY --from=builder /app/public ./public
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
