@@ -1,8 +1,4 @@
-# SIGE Production - Ubuntu Server
-# Uso: docker compose -f docker-compose.prod.yml up -d --build
-# Requiere: .env con SECRET_KEY, ALLOWED_HOSTS, CORS_ALLOWED_ORIGINS, etc.
-
-version: "3.9"
+# docker compose -f docker-compose.prod.yml --env-file .env up -d --build
 
 services:
   db:
@@ -22,6 +18,7 @@ services:
     restart: always
     networks:
       - sige-net
+    # Sin ports: no publicar Postgres al mundo
 
   redis:
     image: redis:7-alpine
@@ -42,7 +39,21 @@ services:
       context: ./backend
       dockerfile: ../docker/Dockerfile.backend
     entrypoint: ["python", "/app/docker/entrypoint.backend.py"]
-    command: ["gunicorn", "config.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "4", "--timeout", "120"]
+    command:
+      - gunicorn
+      - config.wsgi:application
+      - --bind
+      - 0.0.0.0:8000
+      - --workers
+      - "${GUNICORN_WORKERS:-3}"
+      - --threads
+      - "${GUNICORN_THREADS:-2}"
+      - --timeout
+      - "120"
+      - --access-logfile
+      - "-"
+      - --error-logfile
+      - "-"
     env_file:
       - .env
     environment:
@@ -51,7 +62,7 @@ services:
       DJANGO_SETTINGS_MODULE: config.settings.production
       RUN_MIGRATE: "1"
     ports:
-      - "8200:8000"
+      - "127.0.0.1:8200:8000"   # solo localhost; nginx del host hace proxy
     depends_on:
       db:
         condition: service_healthy
@@ -59,11 +70,17 @@ services:
         condition: service_healthy
     restart: always
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/', timeout=5)"]
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/', timeout=5)",
+        ]
       interval: 30s
       timeout: 10s
       retries: 5
-      start_period: 60s
+      start_period: 90s
     networks:
       - sige-net
 
@@ -115,10 +132,13 @@ services:
     build:
       context: ./frontend
       dockerfile: ../docker/Dockerfile.frontend.prod
+      args:
+        # Importante: ARG en build para Next.js
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-https://sige.rammerbot.com/api/v1}
     environment:
-      - NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL:-http://localhost:8200/api/v1}
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-https://sige.rammerbot.com/api/v1}
     ports:
-      - "3200:3000"
+      - "127.0.0.1:3200:3000"   # solo localhost
     depends_on:
       backend:
         condition: service_healthy
