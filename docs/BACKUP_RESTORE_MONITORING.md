@@ -73,7 +73,7 @@ docker compose exec backend python manage.py restore_db /path/to/file.sql.gz --c
 SENTRY_DSN=https://<key>@o<org>.ingest.sentry.io/<project>
 SENTRY_ENVIRONMENT=production
 SENTRY_TRACES_SAMPLE_RATE=0.1
-SENTRY_RELEASE=sige@0.22.10
+SENTRY_RELEASE=sige@0.22.66
 ```
 
 3. Reiniciar backend / celery. Los errores no capturados y fallos de tareas Celery se reportan automáticamente.

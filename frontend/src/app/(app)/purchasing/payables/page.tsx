@@ -11,6 +11,7 @@ import { getErrorMessage } from "@/lib/errors";
 import { swal } from "@/lib/swal";
 import { useExchangeRate } from "@/lib/useExchangeRate";
 import { DualAmount } from "@/components/ui/DualAmount";
+import { FreezeRateBar } from "@/components/ui/FreezeRateBar";
 
 export default function PayablesPage() {
   const { companyId } = useAuth();
@@ -100,7 +101,7 @@ export default function PayablesPage() {
           <option value="manual">Manual</option>
         </select>
         {mode === "manual" && (
-          <input type="number" className="sige-input !w-28 !py-1 text-sm font-bold" value={rate || ""} onChange={(e) => setRate(parseFloat(e.target.value) || 0)} placeholder="Tasa" />
+          <FreezeRateBar />
         )}
         <span className="text-xs text-gray-500 font-medium">
           {rateLoading ? "Cargando…" : rate > 0 ? `1 USD = ${rate.toLocaleString("es-VE")} Bs` : rateMeta || "Sin tasa"}

@@ -35,6 +35,7 @@ type BranchOpt = { id: string; name?: string; code?: string };
 export default function DashboardPage() {
   const searchParams = useSearchParams();
   const forbidden = searchParams.get("forbidden") === "1";
+  const planBlocked = searchParams.get("plan") === "1";
   const { companyId, branchId: authBranchId } = useAuth() as {
     companyId?: string | null;
     branchId?: string | null;
@@ -132,6 +133,11 @@ export default function DashboardPage() {
 
   return (
     <>
+      {planBlocked && (
+        <div className="mx-0 mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+          <strong>Función no incluida en su plan.</strong> Contacte al administrador de la plataforma para actualizar.
+        </div>
+      )}
       {forbidden && (
         <div className="mx-6 mt-4 p-3 bg-amber-50 border border-amber-200 rounded-lg text-sm font-medium text-amber-800">
           No tienes permiso para acceder a la sección solicitada.
@@ -146,7 +152,7 @@ export default function DashboardPage() {
         )}
 
         {/* Filtros */}
-        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+        <div className="sige-card-hover p-4">
           <div className="mb-3 flex flex-wrap items-center gap-2">
             <span className="text-xs font-medium uppercase tracking-wide text-slate-500">
               Filtros
@@ -252,7 +258,7 @@ export default function DashboardPage() {
         </div>
 
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <div className="rounded-xl border border-gray-100 bg-white p-5 shadow-sm">
+          <div className="sige-card-hover p-5">
             <h2 className="mb-4 text-sm font-medium text-gray-600">Ventas por día</h2>
             <div className="h-64">
               {series.length ? (
@@ -273,7 +279,7 @@ export default function DashboardPage() {
             </div>
           </div>
 
-          <div className="rounded-xl border border-gray-100 bg-white p-5 shadow-sm">
+          <div className="sige-card-hover p-5">
             <h2 className="mb-4 text-sm font-medium text-gray-600">Top productos (ingreso)</h2>
             <div className="h-64">
               {topProducts.length ? (
@@ -296,7 +302,7 @@ export default function DashboardPage() {
         </div>
 
         {agingBuckets.length > 0 && (
-          <div className="rounded-xl border border-gray-100 bg-white p-5 shadow-sm">
+          <div className="sige-card-hover p-5">
             <h2 className="mb-4 text-sm font-medium text-gray-600">Antigüedad de cartera (CxC)</h2>
             <div className="h-56">
               <ResponsiveContainer width="100%" height="100%">

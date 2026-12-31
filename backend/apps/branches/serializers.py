@@ -21,4 +21,5 @@ class BranchSerializer(serializers.ModelSerializer):
             "manager_name", "opening_hours", "is_main", "is_active",
             "created_at", "warehouses",
         ]
-        read_only_fields = ["id", "tenant", "company", "created_at"]
+        read_only_fields = ["id", "tenant", "company", "created_at", "warehouses", "company_name"]
+        extra_kwargs = {"code": {"required": True}, "name": {"required": True}}

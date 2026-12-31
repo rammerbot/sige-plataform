@@ -173,6 +173,6 @@ def user_b(db, tenant_b, company_b):
 @pytest.fixture
 def platform_admin(db):
     return User.objects.create_superuser(
-        email="admin@rammerbot.com",
+        email="platform@example.local",
         password="PlatformPass123!",
     )

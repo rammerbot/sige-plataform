@@ -29,8 +29,15 @@ class CashRegisterViewSet(CompanyScopedMixin, viewsets.ModelViewSet):
         )
 
     def perform_create(self, serializer):
-        company_id = self.request.headers.get("X-Company-ID")
-        serializer.save(company_id=company_id)
+        resolve_tenant_context(self.request)
+        company = getattr(self.request, "company", None)
+        if not company:
+            raise ValidationError({"company": "Se requiere X-Company-ID válido."})
+        serializer.save(
+            company=company,
+            tenant=company.tenant,
+            created_by=self.request.user,
+        )
 
 
 class CashSessionViewSet(CompanyScopedMixin, viewsets.ModelViewSet):

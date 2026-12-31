@@ -15,13 +15,34 @@ class SalesChannelSerializer(serializers.ModelSerializer):
 
 
 class PaymentMethodSerializer(serializers.ModelSerializer):
+    financial_account_name = serializers.CharField(
+        source="financial_account.name", read_only=True, default=None
+    )
+    method_type_display = serializers.CharField(
+        source="get_method_type_display", read_only=True
+    )
+
     class Meta:
         model = PaymentMethod
         fields = (
-            "id", "code", "name", "method_type", "currency",
-            "requires_reference", "is_active", "company",
+            "id",
+            "code",
+            "name",
+            "method_type",
+            "method_type_display",
+            "currency",
+            "requires_reference",
+            "financial_account",
+            "financial_account_name",
+            "description",
+            "sort_order",
+            "is_default",
+            "is_active",
+            "company",
+            "created_at",
+            "updated_at",
         )
-        read_only_fields = ("id", "company")
+        read_only_fields = ("id", "company", "created_at", "updated_at", "method_type_display", "financial_account_name")
 
 
 class SalesOrderLineSerializer(serializers.ModelSerializer):
@@ -49,14 +70,6 @@ class SalesOrderSerializer(serializers.ModelSerializer):
             "confirmed_at", "company", "created_at",
         )
 
-    def create(self, validated_data):
-        lines = validated_data.pop("lines", [])
-        order = SalesOrder.objects.create(**validated_data)
-        for ln in lines:
-            SalesOrderLine.objects.create(
-                order=order, company=order.company, tenant=order.tenant, **ln
-            )
-        return order
 
 
 class SaleLineSerializer(serializers.ModelSerializer):
@@ -82,6 +95,16 @@ class SalePaymentSerializer(serializers.ModelSerializer):
 class SaleSerializer(serializers.ModelSerializer):
     lines = SaleLineSerializer(many=True, required=False)
     payments = SalePaymentSerializer(many=True, read_only=True)
+    company_name = serializers.SerializerMethodField()
+    company_tax_id = serializers.SerializerMethodField()
+    company_address = serializers.SerializerMethodField()
+    customer_name = serializers.SerializerMethodField()
+    customer_tax_id = serializers.SerializerMethodField()
+    control_number = serializers.SerializerMethodField()
+    imprenta_name = serializers.SerializerMethodField()
+    imprenta_tax_id = serializers.SerializerMethodField()
+    control_from = serializers.SerializerMethodField()
+    control_to = serializers.SerializerMethodField()
 
     class Meta:
         model = Sale
@@ -91,6 +114,9 @@ class SaleSerializer(serializers.ModelSerializer):
             "notes", "void_reason",
             "subtotal", "discount_total", "tax_total", "total", "amount_paid", "amount_due",
             "confirmed_at", "voided_at", "lines", "payments", "company", "created_at",
+            "company_name", "company_tax_id", "company_address",
+            "customer_name", "customer_tax_id",
+            "control_number", "imprenta_name", "imprenta_tax_id", "control_from", "control_to",
         )
         read_only_fields = (
             "id", "status", "payment_status", "subtotal", "discount_total", "tax_total",
@@ -101,16 +127,77 @@ class SaleSerializer(serializers.ModelSerializer):
             "number": {"required": False, "allow_blank": True},
             "notes": {"required": False, "allow_blank": True},
             "currency": {"required": False},
+            "customer": {"required": False, "allow_null": True},
+            "channel": {"required": False, "allow_null": True},
+            "cash_session": {"required": False, "allow_null": True},
+            "warehouse": {"required": False, "allow_null": True},
+            "branch": {"required": False, "allow_null": True},
         }
+
+    def get_company_name(self, obj):
+        return getattr(obj.company, "legal_name", None) or getattr(obj.company, "trade_name", "")
+
+    def get_company_tax_id(self, obj):
+        return getattr(obj.company, "tax_id", "")
+
+    def get_company_address(self, obj):
+        return getattr(obj.company, "address", "")
+
+    def get_customer_name(self, obj):
+        if obj.customer:
+            return getattr(obj.customer, "legal_name", None) or getattr(obj.customer, "name", "")
+        return "Consumidor final"
+
+    def get_customer_tax_id(self, obj):
+        if obj.customer:
+            return getattr(obj.customer, "tax_id", "")
+        return ""
+
+    def get_control_number(self, obj):
+        fd = obj.fiscal_documents.filter(status__in=["issued", "accepted"]).first()
+        return getattr(fd, "control_number", None) if fd else None
+
+    def get_imprenta_name(self, obj):
+        settings = getattr(obj.company, "settings", None)
+        return getattr(settings, "imprenta_name", "") if settings else ""
+
+    def get_imprenta_tax_id(self, obj):
+        settings = getattr(obj.company, "settings", None)
+        return getattr(settings, "imprenta_tax_id", "") if settings else ""
+
+    def get_control_from(self, obj):
+        fd = obj.fiscal_documents.filter(status__in=["issued", "accepted"]).first()
+        if fd and fd.series:
+            return fd.series.control_number_from
+        return None
+
+    def get_control_to(self, obj):
+        fd = obj.fiscal_documents.filter(status__in=["issued", "accepted"]).first()
+        if fd and fd.series:
+            return fd.series.control_number_to
+        return None
+
+    def to_internal_value(self, data):
+        if hasattr(data, "copy"):
+            data = data.copy()
+        else:
+            data = dict(data)
+        if data.get("customer") in ("", None, "null"):
+            data.pop("customer", None)
+        return super().to_internal_value(data)
 
     def create(self, validated_data):
         lines = validated_data.pop("lines", [])
+        if validated_data.get("customer") in ("", None):
+            validated_data.pop("customer", None)
         sale = Sale.objects.create(**validated_data)
         for ln in lines:
             SaleLine.objects.create(
                 sale=sale, company=sale.company, tenant=sale.tenant, **ln
             )
         return sale
+
+
 
 
 class SalesReturnLineSerializer(serializers.ModelSerializer):
@@ -133,6 +220,7 @@ class SalesReturnSerializer(serializers.ModelSerializer):
             "restock", "total", "confirmed_at", "lines", "company", "created_at",
         )
         read_only_fields = ("id", "status", "total", "confirmed_at", "company", "created_at")
+        extra_kwargs = {"number": {"required": False, "allow_blank": True}}
 
     def create(self, validated_data):
         lines = validated_data.pop("lines", [])
@@ -147,8 +235,8 @@ class SalesReturnSerializer(serializers.ModelSerializer):
 class CommissionRuleSerializer(serializers.ModelSerializer):
     class Meta:
         model = CommissionRule
-        fields = ("id", "name", "percent", "seller", "channel", "is_active", "company")
-        read_only_fields = ("id", "company")
+        fields = ("id", "name", "percent", "seller", "channel", "company", "is_active", "created_at")
+        read_only_fields = ("id", "company", "created_at")
 
 
 class CommissionEntrySerializer(serializers.ModelSerializer):

@@ -13,8 +13,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { TopBar } from "@/components/TopBar";
 import { Alert } from "@/components/ui/Alert";
 import { useAuth } from "@/context/AuthContext";
+import { usePlanFlags } from "@/hooks/usePlanFlags";
 import {
   confirmSale,
+  openFiscalDocumentPdf,
   createSale,
   fetchOpenCashSessions,
   fetchPaymentMethods,
@@ -51,6 +53,22 @@ function money(n: number) {
   return (Math.round(n * 100) / 100).toFixed(2);
 }
 
+/** Precio de lista (neto en ficha) → precio final con IVA */
+function netPrice(p: ProductRow): number {
+  return Number(p.sale_price ?? p.price ?? p.effective_sale_price ?? 0);
+}
+function taxRateOf(p: ProductRow): number {
+  return Number(p.tax_rate ?? p.tax_percent ?? 16);
+}
+function priceFinal(p: ProductRow): number {
+  const net = netPrice(p);
+  const rate = taxRateOf(p);
+  return net * (1 + rate / 100);
+}
+function ivaOfNet(net: number, rate: number): number {
+  return net * (rate / 100);
+}
+
 export default function POSPage() {
   const { companyId, branchId } = useAuth() as {
     companyId?: string;
@@ -73,8 +91,19 @@ export default function POSPage() {
   const [inventoriableIds, setInventoriableIds] = useState<Record<string, boolean>>({});
   const [warehouseId, setWarehouseId] = useState<string | null>(null);
   const [customerId, setCustomerId] = useState<string | null>(null);
+  const { flags: planFlags, name: planName } = usePlanFlags();
+  const canFiscal = planFlags.fiscal_invoicing;
+  const canDigital = planFlags.digital_emission;
+  /** final = consumidor final (default); personalizada = factura con datos del cliente */
+  const [invoiceMode, setInvoiceMode] = useState<"final" | "personalizada">("final");
+  useEffect(() => {
+    if (!canFiscal && invoiceMode === "personalizada") setInvoiceMode("final");
+  }, [canFiscal, invoiceMode]);
   const [payMethodId, setPayMethodId] = useState("");
   const [payAmount, setPayAmount] = useState("");
+  const [lastFiscalDoc, setLastFiscalDoc] = useState<{
+    id: string; number: string; control_number?: string; is_fiscal?: boolean; document_type?: string;
+  } | null>(null);
   const [lastChange, setLastChange] = useState<number | null>(null);
 
   const barcodeRef = useRef<HTMLInputElement>(null);
@@ -97,8 +126,11 @@ export default function POSPage() {
     [stockByProduct, inventoriableIds]
   );
 
-  const reloadStock = useCallback(() => {
-    return Promise.all([fetchProducts(), fetchStockBalances()])
+  const reloadStock = useCallback((forceWarehouseId?: string | null) => {
+    const whFilter = forceWarehouseId ?? warehouseId;
+    const balParams: Record<string, string> = {};
+    if (whFilter) balParams.warehouse = whFilter;
+    return Promise.all([fetchProducts(), fetchStockBalances(balParams)])
       .then(([prods, balances]) => {
         const list = prods as ProductRow[];
         setProducts(list);
@@ -120,6 +152,14 @@ export default function POSPage() {
           if (tracks) map[id] = 0;
         }
         for (const b of balances as ProductRow[]) {
+          // Si el balance trae warehouse y filtramos, respetar el almacén de venta
+          if (whFilter) {
+            const bw =
+              typeof b.warehouse === "object" && b.warehouse
+                ? String((b.warehouse as ProductRow).id || "")
+                : String(b.warehouse || "");
+            if (bw && bw !== whFilter) continue;
+          }
           const pid =
             typeof b.product === "object" && b.product
               ? String((b.product as ProductRow).id || "")
@@ -129,18 +169,9 @@ export default function POSPage() {
           map[pid] = (map[pid] || 0) + (Number.isFinite(qty) ? qty : 0);
         }
         setStockByProduct(map);
-        const firstWh = (balances as ProductRow[]).find((b) => b.warehouse);
-        if (firstWh) {
-          const w = firstWh.warehouse;
-          setWarehouseId(
-            typeof w === "object" && w
-              ? String((w as ProductRow).id || "")
-              : String(w || "")
-          );
-        }
       })
       .catch(() => {});
-  }, []);
+  }, [warehouseId]);
 
   useEffect(() => {
     barcodeRef.current?.focus();
@@ -169,10 +200,22 @@ export default function POSPage() {
     fetchWarehouses()
       .then((list) => {
         const arr = list as ProductRow[];
-        if (arr[0]?.id) setWarehouseId(String(arr[0].id));
+        // Preferir almacén por defecto de la sucursal
+        const preferred =
+          arr.find((w) => w.is_default) ||
+          arr.find((w) => w.allows_sales !== false) ||
+          arr[0];
+        if (preferred?.id) {
+          const wid = String(preferred.id);
+          setWarehouseId(wid);
+          reloadStock(wid);
+        } else {
+          reloadStock();
+        }
       })
-      .catch(() => {});
-    reloadStock();
+      .catch(() => {
+        reloadStock();
+      });
     fetchOpenCashSessions()
       .then((sessions) => {
         const list = sessions as ProductRow[];
@@ -469,7 +512,28 @@ export default function POSPage() {
       setError("Para dejar saldo a crédito identifique al cliente");
       return;
     }
+    if (invoiceMode === "personalizada" && !canFiscal) {
+      setError(
+        "Su plan no incluye facturación fiscal. Use comprobante (consumidor final) o actualice a Profesional."
+      );
+      return;
+    }
+    // Factura personalizada exige cliente identificado
+    if (invoiceMode === "personalizada" && !customerId) {
+      setError(
+        "Factura personalizada: seleccione un cliente con RIF/cédula antes de cobrar"
+      );
+      return;
+    }
 
+    if (!warehouseId) {
+      setError("No hay almacén seleccionado. Configure un almacén para la sucursal.");
+      return;
+    }
+    if (!cashSessionId) {
+      setError("Debe abrir una caja antes de vender en el POS.");
+      return;
+    }
     setBusy(true);
     setError(null);
     setStatus("Procesando venta…");
@@ -488,7 +552,7 @@ export default function POSPage() {
           tax_rate: String(l.taxRate || 0),
         })),
       };
-      if (warehouseId) payload.warehouse = warehouseId;
+      payload.warehouse = warehouseId;
       if (customerId) payload.customer = customerId;
       if (cashSessionId) payload.cash_session = cashSessionId;
 
@@ -510,26 +574,72 @@ export default function POSPage() {
       });
 
       // Si no hay pagos y due≈0 no debería pasar; si crédito, payments vacío
-      await confirmSale(sale.id, {
+      const isPersonalized = invoiceMode === "personalizada" && canFiscal;
+      const confirmed = (await confirmSale(sale.id, {
         payments: paymentPayload.length ? paymentPayload : undefined,
-      });
+        issue_document: true,
+        // final = comprobante/consumidor final; personalizada = serie fiscal + datos cliente
+        prefer_fiscal: isPersonalized,
+        create_fiscal_draft: isPersonalized,
+        invoice_mode: isPersonalized ? "personalizada" : "final",
+      })) as {
+        id?: string;
+        number?: string;
+        fiscal_documents?: Array<{
+          id: string;
+          number: string;
+          control_number?: string;
+          is_fiscal?: boolean;
+          document_type?: string;
+          pdf_url?: string;
+        }>;
+      };
 
       const vuelto = change;
       setLastChange(vuelto > 0.001 ? vuelto : 0);
+      const docs = confirmed?.fiscal_documents || [];
+      const primaryDoc = docs[0] || null;
+      setLastFiscalDoc(primaryDoc);
+
+      const saleLabel = confirmed?.number || sale.number || sale.id.slice(0, 8);
+      const docLabel = primaryDoc
+        ? ` · ${primaryDoc.number}${
+            primaryDoc.control_number ? ` / Ctrl ${primaryDoc.control_number}` : ""
+          }`
+        : "";
       setStatus(
         vuelto > 0.001
-          ? `Venta ${sale.number || sale.id.slice(0, 8)} OK · Vuelto ${money(vuelto)}`
-          : `Venta ${sale.number || sale.id.slice(0, 8)} registrada`
+          ? `Venta ${saleLabel} OK · Vuelto ${money(vuelto)}${docLabel}`
+          : `Venta ${saleLabel} registrada${docLabel}`
       );
-      await swal.success(
-        vuelto > 0.001
-          ? `Venta OK · Vuelto: ${money(vuelto)}`
-          : "Venta registrada correctamente"
-      );
+      // Refrescar existencias tras descuento de inventario
+      await reloadStock(warehouseId);
+
+      // Impresión inmediata al cerrar la venta (sin pasos intermedios)
+      if (primaryDoc?.id) {
+        try {
+          await openFiscalDocumentPdf(primaryDoc.id, { autoPrint: true });
+        } catch (err) {
+          // No bloquear el cobro si falla el PDF; el botón Imprimir queda disponible
+          console.error("PDF/impresión:", err);
+          await swal.toast(
+            "Venta OK. Use «Imprimir factura» si el PDF no se abrió.",
+            "warning"
+          );
+        }
+      } else {
+        await swal.toast(
+          vuelto > 0.001
+            ? `Venta OK · Vuelto ${money(vuelto)}`
+            : "Venta registrada",
+          "success"
+        );
+      }
+
       setCart([]);
       setPayments([]);
       setPayAmount("");
-      await reloadStock();
+      await reloadStock(warehouseId);
       barcodeRef.current?.focus();
     } catch (e) {
       setError(getErrorMessage(e));
@@ -578,6 +688,36 @@ export default function POSPage() {
             <Alert variant="success" onClose={() => setStatus("")}>
               {status}
             </Alert>
+          )}
+          {lastFiscalDoc?.id && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border-2 border-[#EF7522]/40 bg-orange-50 px-4 py-3">
+              <div className="text-sm text-slate-700">
+                <div className="font-semibold text-slate-900">
+                  {lastFiscalDoc.is_fiscal ? "Factura" : "Comprobante"} {lastFiscalDoc.number}
+                </div>
+                <div className="text-xs text-slate-500">
+                  {lastFiscalDoc.control_number
+                    ? `Nº control: ${lastFiscalDoc.control_number}`
+                    : "Listo para imprimir"}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="sige-btn-primary"
+                onClick={async () => {
+                  try {
+                    await openFiscalDocumentPdf(lastFiscalDoc.id, { autoPrint: true });
+                  } catch (err) {
+                    await swal.error(
+                      "Impresión",
+                      err instanceof Error ? err.message : "No se pudo abrir el PDF"
+                    );
+                  }
+                }}
+              >
+                Imprimir factura
+              </button>
+            </div>
           )}
           {lastChange !== null && lastChange > 0 && (
             <div className="rounded-xl border-2 border-emerald-400 bg-emerald-50 px-4 py-3 text-center">
@@ -663,7 +803,8 @@ export default function POSPage() {
                                 ? `disp. ${avail}`
                                 : "Servicio"}
                             {" · "}
-                            {Number(p.sale_price ?? p.price ?? 0).toFixed(2)}
+                            {priceFinal(p).toFixed(2)}
+                            <span className="text-[10px] text-slate-400"> c/IVA</span>
                           </span>
                         </button>
                       </li>
@@ -675,13 +816,13 @@ export default function POSPage() {
           </div>
 
           {/* Carrito */}
-          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+          <div className="sige-panel">
             <table className="w-full text-sm">
               <thead className="bg-slate-50 text-left text-xs uppercase text-slate-500">
                 <tr>
                   <th className="px-3 py-2">Producto</th>
                   <th className="px-3 py-2">Cant.</th>
-                  <th className="px-3 py-2">Precio</th>
+                  <th className="px-3 py-2">Precio c/IVA</th>
                   <th className="px-3 py-2">Total</th>
                   <th className="px-3 py-2" />
                 </tr>
@@ -699,6 +840,10 @@ export default function POSPage() {
                     <td className="px-3 py-2">
                       <div className="font-medium text-slate-800">{l.name}</div>
                       <div className="text-xs text-slate-400">{l.sku}</div>
+                      <div className="text-[10px] text-slate-500">
+                        Neto {money(l.unitPrice)} · IVA {l.taxRate}% ={" "}
+                        {money(ivaOfNet(l.unitPrice * (1 - (l.discountPercent || 0) / 100), l.taxRate))}
+                      </div>
                     </td>
                     <td className="px-3 py-2">
                       <div className="flex flex-col gap-0.5">
@@ -739,7 +884,7 @@ export default function POSPage() {
                         )}
                       </div>
                     </td>
-                    <td className="px-3 py-2">{money(l.unitPrice)}</td>
+                    <td className="px-3 py-2">{money(l.unitPrice * (1 + (l.taxRate || 0) / 100))}</td>
                     <td className="px-3 py-2 font-medium">{money(lineTotal(l))}</td>
                     <td className="px-3 py-2">
                       <button
@@ -761,13 +906,72 @@ export default function POSPage() {
 
         {/* Derecha: totales + pagos */}
         <div className="space-y-3">
-          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="sige-card-hover p-4">
             <label className="mb-1 block text-xs text-slate-500">Cliente</label>
             <input
-              className="mb-3 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              className="mb-2 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               value={customerName}
               onChange={(e) => setCustomerName(e.target.value)}
+              placeholder="Consumidor Final"
             />
+
+            {/* Tipo de documento según plan SaaS */}
+            <div className="mb-3">
+              <span className="mb-1 block text-xs text-slate-500">Tipo de documento</span>
+              {canFiscal ? (
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    className={`rounded-lg border px-2 py-2 text-xs font-semibold transition ${
+                      invoiceMode === "final"
+                        ? "border-[#EF7522] bg-orange-50 text-[#EF7522]"
+                        : "border-slate-200 bg-white text-slate-600 hover:border-slate-300"
+                    }`}
+                    onClick={() => {
+                      setInvoiceMode("final");
+                      if (!customerId) setCustomerName("Consumidor Final");
+                    }}
+                  >
+                    Consumidor final
+                    <span className="mt-0.5 block text-[10px] font-normal opacity-80">
+                      Predeterminado · ticket
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`rounded-lg border px-2 py-2 text-xs font-semibold transition ${
+                      invoiceMode === "personalizada"
+                        ? "border-[#EF7522] bg-orange-50 text-[#EF7522]"
+                        : "border-slate-200 bg-white text-slate-600 hover:border-slate-300"
+                    }`}
+                    onClick={() => setInvoiceMode("personalizada")}
+                  >
+                    Factura personalizada
+                    <span className="mt-0.5 block text-[10px] font-normal opacity-80">
+                      {canDigital ? "Fiscal · digital disponible" : "Con RIF / FACT local"}
+                    </span>
+                  </button>
+                </div>
+              ) : (
+                <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
+                  <span className="font-bold">Comprobante (ticket)</span>
+                  <span className="mt-0.5 block text-[10px] text-slate-500">
+                    Plan {planName || "Básico"}: sin facturación fiscal. Actualice a Profesional para FACT
+                    {canDigital ? "" : ""}.
+                  </span>
+                </div>
+              )}
+              {canFiscal && invoiceMode === "personalizada" && !customerId && (
+                <p className="mt-1 text-[11px] text-amber-700">
+                  Seleccione un cliente registrado (RIF/cédula) para facturar.
+                </p>
+              )}
+              {canFiscal && canDigital && invoiceMode === "personalizada" && (
+                <p className="mt-1 text-[10px] text-sky-700">
+                  Emisión digital incluida en su plan (si hay proveedor configurado).
+                </p>
+              )}
+            </div>
 
             <div className="space-y-1 border-t border-slate-100 pt-3 text-sm">
               <div className="flex justify-between text-slate-600">
@@ -799,7 +1003,7 @@ export default function POSPage() {
             </div>
           </div>
 
-          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="sige-card-hover p-4">
             <div className="mb-2 text-xs font-medium uppercase tracking-wide text-slate-500">
               Pagos mixtos
             </div>

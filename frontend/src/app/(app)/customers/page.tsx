@@ -118,7 +118,7 @@ export default function CustomersPage() {
   return (
     <>
       <TopBar title="Clientes" />
-      <div className="p-6 space-y-4">
+      <div className="sige-page">
         {!companyId && (
           <Alert variant="warning">Selecciona una empresa para gestionar clientes.</Alert>
         )}

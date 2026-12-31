@@ -1,6 +1,6 @@
 # SIGE – Sistema Integral de Gestión Empresarial
 
-**Producto SaaS multiempresa y multisucursal**  
+**Producto SaaS multiempresa y multisucursal** · versión `0.22.69`  
 **Familia RammerBot** | Mercado inicial: Venezuela
 
 ---
@@ -146,7 +146,7 @@ docker compose exec backend python manage.py createsuperuser
 
 ---
 
-**Estado actual**: **V5 Fiscal** (v0.21.0) — ventas/POS, compras, inventario, finanzas de mostrador y facturación fiscal en UI.  
+**Estado actual**: **V10 – Estabilización (núcleo operativo completo)** (v0.22.69).
 **Propietario de producto**: Familia RammerBot  
 **Desarrollado por**: NovaCode Solutions (equipo de desarrollo asignado)
 
@@ -317,25 +317,35 @@ El PDF de cada documento fiscal (`GET /api/v1/invoicing/documents/{id}/pdf/`) in
 
 | Campo | Valor |
 |-------|-------|
-| **Versión API** | `0.21.0` |
-| **Fase / bloque** | V10 – Estabilización |
-| **Fecha doc.** | 2026-12-25 |
+| **Versión** | `0.22.69` |
+| **Versión API** | `0.22.66` |
+| **Fase / bloque** | V10 – Estabilización (núcleo operativo completo) |
+| **Fecha** | 2026-12-27 |
 | **Stack** | Django 5.1 + DRF · Next.js 14 · PostgreSQL · Redis · Celery · Docker |
 
-### Bloques cerrados (operativos)
+### Bloques operativos (cerrados en esta versión)
 
-| Bloque | Alcance UI |
-|--------|------------|
+| Bloque | Alcance |
+|--------|---------|
 | V1 | POS / ventas (USD+Bs, multipago, caja, devoluciones, ticket) |
 | V2 | Proveedores, OC, recepción→stock, factura proveedor, CxP |
 | V3 | Existencias, kardex, transferencias, conteo físico, alertas |
 | V4 | Caja, CxC, gastos, tesorería, CxP |
-| **V5** | Documentos fiscales desde venta, emisión, NC, PDF, series, impuestos |
-| **V6** | Reportes operativos (ventas/inventario/finanzas/clientes) + menú lateral por categorías |
-| **V7** | Roles, permisos granulares, membresías y permisos en /me |
-| **V8** | Producción (BOM/OP), notificaciones in-app, auditoría |
-| **V9** | Marketing (campañas/cupones), importaciones CSV, integraciones/webhooks |
-| **V10** | Comisiones, config empresa, menú por permisos, checklist deploy |
+| V5 | Documentos fiscales desde venta, emisión, NC, PDF, series, impuestos |
+| V6–V9 | Producción (BOM), notificaciones, marketing, imports, integraciones |
+| **V10** | Comisiones, config empresa, menú por permisos, estabilización |
+
+### Credenciales de desarrollo
+
+No se publican contraseñas en la documentación. En entorno local:
+
+```bash
+docker compose exec backend python manage.py seed_demo
+```
+
+El comando imprime las credenciales de demo y del administrador de plataforma. **Nunca** reutilizar esas cuentas en producción.
+
+
 
 ### Ejecución local
 
@@ -349,8 +359,8 @@ docker compose exec backend python manage.py seed_demo
 # Docs  http://localhost:8000/api/docs/
 ```
 
-**Demo:** `demo@sige.rammerbot.com` / `Demo1234!`  
-**Admin:** `admin@rammerbot.com` / `Admin1234!`
+**Desarrollo:** ejecutar `python manage.py seed_demo` (credenciales impresas en consola).  
+**Admin plataforma:** solo disponible tras `seed_demo` en entorno local (no usar en producción).
 
 ### Dual moneda (USD + Bs)
 
@@ -383,7 +393,7 @@ Se integraron las mejoras de producción del **Bloque A**:
 2. **POS nativo** → `/pos` (atajos F2/F4/F8 + barcode)
 3. **Permisos fail-closed** → `apps/permissions/enforcement.py`
 4. **Caja completa** → `apps/cash_registers/services_enhanced.py` (apertura/cierre + aprobación + auditoría)
-5. **Motor fiscal** → `apps/invoicing/fiscal_engine.py` (NC/ND + control number)
+5. **Motor fiscal** → `apps/invoicing/services.py (InvoicingService)` (NC/ND + control number)
 6. **Tests de concurrencia** → `tests/test_concurrency_block_a.py`
 7. **Security hardening** → `apps/security/hardening.py` (rate limit + headers + audit)
 8. **Ops docs** → `docs/DEPLOY_BLOCK_A.md`

@@ -1,3 +1,8 @@
+import logging
+from django.conf import settings
+
+logger = logging.getLogger(__name__)
+
 """
 Middleware de contexto multiempresa.
 Lee cabeceras X-Tenant-ID, X-Company-ID, X-Branch-ID y valida acceso del usuario.
@@ -37,7 +42,7 @@ class TenantContextMiddleware:
             bypass = bool(user and getattr(user, "is_platform_admin", False))
             apply_rls_db_context(getattr(company, "id", None), bypass=bypass)
         except Exception:
-            pass
+            logger.debug("middleware context skip", exc_info=True)
         response = self.get_response(request)
         clear_context()
         return response
@@ -60,7 +65,7 @@ class TenantContextMiddleware:
                     set_current_tenant(tenant)
                     request.tenant = tenant
                 except (Tenant.DoesNotExist, ValueError):
-                    pass
+                    logger.debug("tenant/company/branch resolve miss", exc_info=False)
             if company_id:
                 try:
                     company = Company.objects.get(pk=company_id, is_active=True)
@@ -69,7 +74,7 @@ class TenantContextMiddleware:
                     request.company = company
                     request.tenant = company.tenant
                 except (Company.DoesNotExist, ValueError):
-                    pass
+                    logger.debug("tenant/company/branch resolve miss", exc_info=False)
             if branch_id:
                 try:
                     branch = Branch.objects.select_related("company", "tenant").get(
@@ -82,7 +87,7 @@ class TenantContextMiddleware:
                     request.company = branch.company
                     request.tenant = branch.tenant
                 except (Branch.DoesNotExist, ValueError):
-                    pass
+                    logger.debug("tenant/company/branch resolve miss", exc_info=False)
             return
 
         # Usuario normal: validar membresía
@@ -139,15 +144,13 @@ class TenantContextMiddleware:
                         set_current_branch(branch)
                         request.branch = branch
                     except (Branch.DoesNotExist, ValueError):
-                        pass
-
+                        logger.debug("tenant/company/branch resolve miss", exc_info=False)
 
 def apply_rls_db_context(company_id=None, bypass=False):
     """
     Propaga company_id a PostgreSQL para políticas RLS opcionales.
     No falla si el backend no es Postgres o RLS no está activo.
     """
-    from django.conf import settings
     from django.db import connection
     if not getattr(settings, "SIGE_ENABLE_RLS", False):
         return
@@ -164,4 +167,4 @@ def apply_rls_db_context(company_id=None, bypass=False):
                 [str(company_id) if company_id else ""],
             )
     except Exception:
-        pass
+        logger.debug("RLS context not applied", exc_info=True)

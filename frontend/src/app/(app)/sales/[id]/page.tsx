@@ -244,6 +244,39 @@ export default function SaleDetailPage() {
   const canPay = status === "confirmed" && payStatus !== "paid";
   const canVoid = status !== "voided";
 
+
+  const printReceipt = () => {
+    const receipt = document.getElementById("sale-receipt");
+    if (!receipt) return;
+    const win = window.open("", "_blank", "width=800,height=600");
+    if (!win) return;
+    win.document.write(`
+      <html>
+        <head>
+          <title>Factura ${sale?.number || ""}</title>
+          <style>
+            body { font-family: Arial, sans-serif; padding: 20px; }
+            table { width: 100%; border-collapse: collapse; }
+            th, td { padding: 4px 8px; text-align: left; }
+            .right { text-align: right; }
+            .bold { font-weight: bold; }
+            .center { text-align: center; }
+            .border-t { border-top: 1px solid #000; }
+            .border-b { border-bottom: 1px solid #000; }
+            .mt-4 { margin-top: 16px; }
+            .text-xs { font-size: 11px; color: #666; }
+          </style>
+        </head>
+        <body>
+          ${receipt.innerHTML}
+        </body>
+      </html>
+    `);
+    win.document.close();
+    win.focus();
+    setTimeout(() => { win.print(); win.close(); }, 300);
+  };
+
   return (
     <>
       <TopBar title={`Venta ${sale.number || ""}`} />
@@ -357,7 +390,7 @@ export default function SaleDetailPage() {
           <button
             type="button"
             className="sige-btn-ghost"
-            onClick={() => window.print()}
+            onClick={printReceipt}
           >
             Imprimir comprobante
           </button>
@@ -480,42 +513,78 @@ export default function SaleDetailPage() {
           </form>
         )}
         {/* Ticket imprimible */}
-        <div className="hidden print:block p-6 text-black" id="sale-receipt">
-          <h1 className="text-xl font-bold">Comprobante de venta</h1>
-          <p className="text-sm">SIGE · RammerBot</p>
-          <p className="text-sm mt-2">Documento: {String(sale.number)}</p>
-          <p className="text-sm">Estado: {status} · Pago: {payStatus}</p>
-          <p className="text-sm">Total: $ {money(sale.total)}</p>
-          <p className="text-sm">Pendiente: $ {money(sale.amount_due)}</p>
-          {sale.exchange_rate ? (
-            <p className="text-sm">Tasa USD/Bs: {String(sale.exchange_rate)}</p>
-          ) : null}
-          <table className="w-full text-sm mt-4 border-t border-b border-black">
-            <thead>
+        <div className="hidden print:block p-6 text-black bg-white" id="sale-receipt">
+          <div className="text-center mb-4">
+            <h1 className="text-2xl font-bold">FACTURA</h1>
+            <p className="text-xs text-gray-600">Documento fiscal conforme SENIAT</p>
+          </div>
+          <div className="grid grid-cols-2 gap-4 text-sm mb-4">
+            <div>
+              <p className="font-semibold">Emisor</p>
+              <p>{String(sale.company_name || sale.company || "Empresa")}</p>
+              <p>RIF: {String(sale.company_tax_id || "—")}</p>
+              <p className="text-xs">{String(sale.company_address || "")}</p>
+            </div>
+            <div className="text-right">
+              <p>N° Factura: <strong>{String(sale.number)}</strong></p>
+              <p>N° Control: <strong>{String(sale.control_number || "—")}</strong></p>
+              <p>Fecha: {sale.confirmed_at ? new Date(String(sale.confirmed_at)).toLocaleString("es-VE") : new Date().toLocaleString("es-VE")}</p>
+            </div>
+          </div>
+          <div className="border-t border-b py-2 mb-4 text-sm">
+            <p className="font-semibold">Adquirente</p>
+            <p>{String(sale.customer_name || "Consumidor final")}</p>
+            <p>RIF/Cédula: {String(sale.customer_tax_id || "—")}</p>
+          </div>
+          <table className="w-full text-sm mb-4">
+            <thead className="border-b">
               <tr>
-                <th className="text-left py-1">Producto</th>
+                <th className="text-left py-1">Descripción</th>
                 <th className="text-right">Cant.</th>
+                <th className="text-right">P. Unit.</th>
                 <th className="text-right">Total</th>
               </tr>
             </thead>
             <tbody>
               {lines.map((ln, i) => (
-                <tr key={i}>
-                  <td className="py-1">{String(ln.description || ln.product)}</td>
+                <tr key={i} className="border-b">
+                  <td className="py-1">{String(ln.description || ln.product)}{ln.is_exempt ? " (E)" : ""}</td>
                   <td className="text-right">{String(ln.quantity)}</td>
-                  <td className="text-right">{String(ln.line_total)}</td>
+                  <td className="text-right">{money(ln.unit_price)}</td>
+                  <td className="text-right">{money(ln.line_total)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-          <p className="text-xs mt-6">Documento comercial no fiscal. Conserve este comprobante.</p>
+          <div className="text-right text-sm space-y-1">
+            <p>Subtotal: {money(sale.subtotal)} {sale.currency || "USD"}</p>
+            <p>IVA: {money(sale.tax_total)} {sale.currency || "USD"}</p>
+            <p className="font-bold text-base">Total: {money(sale.total)} {sale.currency || "USD"}</p>
+            {sale.exchange_rate && Number(sale.exchange_rate) > 0 && (
+              <p className="text-xs text-gray-600">
+                Equivalente Bs: {money(Number(sale.total) * Number(sale.exchange_rate))} 
+                (Tasa: {money(sale.exchange_rate)})
+              </p>
+            )}
+          </div>
+          <div className="mt-6 pt-4 border-t text-xs text-gray-500">
+            <p>N° de Control desde el N° {sale.control_from || "—"} hasta el N° {sale.control_to || "—"}</p>
+            <p>Imprenta digital: {sale.imprenta_name || "—"} · RIF: {sale.imprenta_tax_id || "—"}</p>
+          </div>
         </div>
       </div>
       <style jsx global>{`
         @media print {
-          body * { visibility: hidden; }
-          #sale-receipt, #sale-receipt * { visibility: visible; }
-          #sale-receipt { position: absolute; left: 0; top: 0; width: 100%; }
+          body * { visibility: hidden !important; }
+          #sale-receipt, #sale-receipt * { visibility: visible !important; }
+          #sale-receipt { 
+            display: block !important; 
+            position: absolute; 
+            left: 0; 
+            top: 0; 
+            width: 100%; 
+            background: white;
+          }
         }
       `}</style>
     </>

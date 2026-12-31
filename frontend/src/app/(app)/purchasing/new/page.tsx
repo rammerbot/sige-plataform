@@ -106,88 +106,149 @@ export default function NewPurchaseOrderPage() {
   return (
     <>
       <TopBar title="Nueva orden de compra" />
-      <div className="p-6 max-w-3xl space-y-5">
-        <div className="sige-card p-5 space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="sige-label">Proveedor *</label>
-              <select className="sige-input font-semibold" value={supplier} onChange={(e) => setSupplier(e.target.value)}>
-                <option value="">—</option>
-                {suppliers.map((s) => (
-                  <option key={String(s.id)} value={String(s.id)}>
-                    {String(s.code)} · {String(s.legal_name || s.trade_name)}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="sige-label">Almacén destino *</label>
-              <select className="sige-input font-semibold" value={warehouse} onChange={(e) => setWarehouse(e.target.value)}>
-                <option value="">—</option>
-                {warehouses.map((w) => (
-                  <option key={String(w.id)} value={String(w.id)}>
-                    {String(w.code || w.name)}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
+      <div className="sige-page max-w-4xl">
+        <div className="sige-page-header">
           <div>
-            <label className="sige-label">Notas</label>
-            <input className="sige-input" value={notes} onChange={(e) => setNotes(e.target.value)} />
+            <h2 className="sige-page-title">Nueva orden de compra</h2>
+            <p className="sige-muted mt-0.5">
+              Proveedor, almacén y líneas. La OC queda en borrador hasta aprobarla.
+            </p>
           </div>
         </div>
 
-        <div className="sige-card p-5 space-y-3">
-          <h2 className="sige-title text-base">Líneas</h2>
-          <div className="flex flex-wrap gap-2 items-end">
-            <div className="flex-1 min-w-[12rem]">
-              <label className="sige-label">Producto</label>
-              <select className="sige-input" value={productId} onChange={(e) => setProductId(e.target.value)}>
+        <section className="sige-form-section">
+          <h3 className="sige-section-title-accent">Cabecera</h3>
+          <div className="sige-form-grid">
+            <label className="block">
+              <span className="sige-label">Proveedor</span>
+              <select
+                className="sige-input font-semibold"
+                value={supplier}
+                onChange={(e) => setSupplier(e.target.value)}
+              >
                 <option value="">—</option>
-                {products.map((p) => (
-                  <option key={String(p.id)} value={String(p.id)}>
-                    {String(p.sku)} · {String(p.name)}
+                {suppliers.map((s) => (
+                  <option key={String(s.id)} value={String(s.id)}>
+                    {String(s.legal_name || s.name || s.code || s.id)}
                   </option>
                 ))}
               </select>
-            </div>
-            <div>
-              <label className="sige-label">Cant.</label>
-              <input type="number" className="sige-input w-24 font-bold" value={qty} onChange={(e) => setQty(e.target.value)} />
-            </div>
-            <div>
-              <label className="sige-label">Costo unit.</label>
-              <input type="number" className="sige-input w-28 font-bold" value={cost} onChange={(e) => setCost(e.target.value)} placeholder="0" />
-            </div>
+            </label>
+            <label className="block">
+              <span className="sige-label">Almacén destino</span>
+              <select
+                className="sige-input font-semibold"
+                value={warehouse}
+                onChange={(e) => setWarehouse(e.target.value)}
+              >
+                <option value="">—</option>
+                {warehouses.map((w) => (
+                  <option key={String(w.id)} value={String(w.id)}>
+                    {String(w.code || w.name || w.id)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block sm:col-span-2">
+              <span className="sige-label">Notas</span>
+              <input
+                className="sige-input"
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="Opcional"
+              />
+            </label>
+          </div>
+        </section>
+
+        <section className="sige-form-section">
+          <h3 className="sige-section-title-accent">Líneas</h3>
+          <div className="flex flex-wrap gap-2 items-end">
+            <label className="block flex-1 min-w-[12rem]">
+              <span className="sige-label">Producto</span>
+              <select
+                className="sige-input font-semibold"
+                value={productId}
+                onChange={(e) => {
+                  setProductId(e.target.value);
+                  const p = products.find((x) => String(x.id) === e.target.value);
+                  if (p) setCost(String(p.cost || p.sale_price || "0"));
+                }}
+              >
+                <option value="">—</option>
+                {products.map((p) => (
+                  <option key={String(p.id)} value={String(p.id)}>
+                    {String(p.sku || "")} · {String(p.name || "")}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block w-24">
+              <span className="sige-label">Cant.</span>
+              <input
+                className="sige-input font-semibold"
+                type="number"
+                min="0.001"
+                step="any"
+                value={qty}
+                onChange={(e) => setQty(e.target.value)}
+              />
+            </label>
+            <label className="block w-28">
+              <span className="sige-label">Costo</span>
+              <input
+                className="sige-input font-semibold"
+                type="number"
+                min="0"
+                step="any"
+                value={cost}
+                onChange={(e) => setCost(e.target.value)}
+              />
+            </label>
             <button type="button" onClick={addLine} className="sige-btn-ghost">
               Agregar
             </button>
           </div>
-          <ul className="divide-y divide-gray-100">
-            {lines.map((l, i) => (
-              <li key={i} className="py-2 flex justify-between text-sm font-medium">
-                <span>
-                  {l.sku} · {l.name} × {l.quantity} @ {l.unit_cost}
-                </span>
-                <button
-                  type="button"
-                  className="text-red-500 font-bold text-xs"
-                  onClick={() => setLines((prev) => prev.filter((_, j) => j !== i))}
-                >
-                  Quitar
-                </button>
-              </li>
-            ))}
-            {!lines.length && (
-              <li className="py-6 text-center text-sm text-gray-400 font-medium">Sin líneas</li>
-            )}
-          </ul>
-        </div>
 
-        <button type="button" disabled={busy} onClick={onSubmit} className="sige-btn-primary w-full !py-3">
-          {busy ? "Guardando…" : "Crear orden de compra"}
-        </button>
+          <div className="sige-table-wrap mt-3">
+            <ul className="divide-y divide-gray-100">
+              {lines.map((l, i) => (
+                <li
+                  key={i}
+                  className="flex items-center justify-between gap-3 px-4 py-3 text-sm font-medium hover:bg-orange-50/40"
+                >
+                  <span>
+                    <span className="text-gray-400 font-bold">{l.sku}</span> · {l.name} × {l.quantity} @{" "}
+                    {l.unit_cost}
+                  </span>
+                  <button
+                    type="button"
+                    className="text-xs font-bold text-red-500 hover:text-red-700"
+                    onClick={() => setLines((prev) => prev.filter((_, j) => j !== i))}
+                  >
+                    Quitar
+                  </button>
+                </li>
+              ))}
+              {!lines.length && (
+                <li className="py-8 text-center text-sm font-medium text-gray-400">
+                  Sin líneas — agrega productos arriba
+                </li>
+              )}
+            </ul>
+          </div>
+
+          <div className="sige-form-actions">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={onSubmit}
+              className="sige-btn-primary !py-3 min-w-[12rem]"
+            >
+              {busy ? "Guardando…" : "Crear orden de compra"}
+            </button>
+          </div>
+        </section>
       </div>
     </>
   );

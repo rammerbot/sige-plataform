@@ -1,15 +1,16 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
 import { TopBar } from "@/components/TopBar";
 import { useAuth } from "@/context/AuthContext";
+import { usePlanFlags } from "@/hooks/usePlanFlags";
 import {
   confirmSale,
   createSale,
   fetchBcvRate,
   fetchCategories,
   fetchChannels,
+  createCustomer,
   fetchCustomers,
   fetchOpenCashSessions,
   fetchPaymentMethods,
@@ -19,6 +20,7 @@ import {
   fetchCompanyDetail,
   fetchMe,
   paySale,
+  openFiscalDocumentPdf,
 } from "@/lib/api";
 import { getErrorMessage } from "@/lib/errors";
 import { swal } from "@/lib/swal";
@@ -43,7 +45,6 @@ function money(n: number, digits = 2) {
 
 export default function NewSalePage() {
   const { companyId, branchId } = useAuth();
-  const router = useRouter();
 
   const [step, setStep] = useState<1 | 2>(1);
 
@@ -57,6 +58,23 @@ export default function NewSalePage() {
   const [stockMap, setStockMap] = useState<Record<string, number>>({});
 
   const [customer, setCustomer] = useState("");
+  const { flags: planFlags, name: planName } = usePlanFlags();
+  const canFiscal = planFlags.fiscal_invoicing;
+  const canDigital = planFlags.digital_emission;
+  /** final = consumidor final (default); personalizada = factura con RIF/datos */
+  const [invoiceMode, setInvoiceMode] = useState<"final" | "personalizada">("final");
+  useEffect(() => {
+    if (!canFiscal && invoiceMode === "personalizada") setInvoiceMode("final");
+  }, [canFiscal, invoiceMode]);
+  const [customerQuery, setCustomerQuery] = useState("");
+  const [customerMatches, setCustomerMatches] = useState<Record<string, unknown>[]>([]);
+  const [showCreateCustomer, setShowCreateCustomer] = useState(false);
+  const [newCust, setNewCust] = useState({
+    tax_id: "",
+    full_name: "",
+    phone: "",
+    email: "",
+  });
   const [warehouse, setWarehouse] = useState("");
   const [channel, setChannel] = useState("");
   const [cashSession, setCashSession] = useState("");
@@ -79,10 +97,40 @@ export default function NewSalePage() {
     [customers, customer]
   );
 
-  const nonCreditMethods = useMemo(
-    () => payMethods.filter((m) => String(m.method_type) !== "credit"),
-    [payMethods]
-  );
+  const nonCreditMethods = useMemo(() => {
+    // Sin crédito; deduplicar por code/name+currency (evita CASH y CASH-USD)
+    const raw = payMethods.filter((m) => {
+      if (String(m.method_type) === "credit") return false;
+      if (m.is_active === false) return false;
+      const code = String(m.code || "").toUpperCase();
+      // Ocultar genéricos si existen los específicos
+      if (code === "CASH" || code === "TRANSFER") return false;
+      return true;
+    });
+    const seen = new Set<string>();
+    const out: Record<string, unknown>[] = [];
+    for (const m of raw) {
+      const key = `${String(m.method_type)}|${String(m.currency || "USD").toUpperCase()}|${String(m.name || "").toLowerCase()}`;
+      const codeKey = String(m.code || "").toUpperCase();
+      if (seen.has(key) || seen.has(codeKey)) continue;
+      seen.add(key);
+      if (codeKey) seen.add(codeKey);
+      out.push(m);
+    }
+    return out;
+  }, [payMethods]);
+
+  const resolveMethodCurrency = (methodId: string): "USD" | "VES" => {
+    const m = payMethods.find((x) => String(x.id) === methodId);
+    if (!m) return "USD";
+    const cur = String(m.currency || "USD").toUpperCase();
+    if (cur === "VES" || cur === "BS" || cur === "VED") return "VES";
+    // Inferir por nombre/código si currency genérica
+    const blob = `${m.code || ""} ${m.name || ""}`.toUpperCase();
+    if (blob.includes("VES") || blob.includes(" BS") || blob.includes("BOLIVAR")) return "VES";
+    if (blob.includes("USD") || blob.includes("DIVISA") || blob.includes("DOLAR") || blob.includes("DÓLAR")) return "USD";
+    return cur === "VES" ? "VES" : "USD";
+  };
 
   const loadRateBcv = useCallback(async () => {
     setRateLoading(true);
@@ -127,9 +175,7 @@ export default function NewSalePage() {
         setCashSessions(sessions);
         if (!cashSession && sessions[0]?.id) setCashSession(String(sessions[0].id));
         if (!warehouse && wh[0]?.id) setWarehouse(String(wh[0].id));
-        if (!customer && (c as Record<string, unknown>[])[0]?.id) {
-          setCustomer(String((c as Record<string, unknown>[])[0].id));
-        }
+        // Cliente: sin auto-selección (buscar por cédula/nombre)
         const methods = (pm as Record<string, unknown>[]).filter(
           (m) => String(m.method_type) !== "credit"
         );
@@ -191,12 +237,12 @@ export default function NewSalePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [search]);
 
-  useEffect(() => {
+  const reloadStock = useCallback(() => {
     if (!companyId || !warehouse) {
       setStockMap({});
-      return;
+      return Promise.resolve();
     }
-    fetchStockBalances({ warehouse })
+    return fetchStockBalances({ warehouse })
       .then((list) => {
         const map: Record<string, number> = {};
         for (const row of list as Record<string, unknown>[]) {
@@ -208,6 +254,22 @@ export default function NewSalePage() {
       })
       .catch(() => setStockMap({}));
   }, [companyId, warehouse]);
+
+  useEffect(() => {
+    reloadStock();
+  }, [reloadStock]);
+
+  /** Stock visible = en almacén − ya en el carrito (reserva de esta venta). */
+  const availableStock = useCallback(
+    (productId: string) => {
+      const onHand = stockMap[productId] ?? 0;
+      const inCart = cart
+        .filter((l) => l.productId === productId)
+        .reduce((s, l) => s + l.quantity, 0);
+      return Math.max(0, onHand - inCart);
+    },
+    [stockMap, cart]
+  );
 
   const filteredProducts = useMemo(() => {
     let list = products;
@@ -228,12 +290,12 @@ export default function NewSalePage() {
 
   const addProduct = (p: Record<string, unknown>) => {
     const id = String(p.id);
-    const available = stockMap[id] ?? 0;
+    const onHand = stockMap[id] ?? 0;
     setCart((prev) => {
       const idx = prev.findIndex((l) => l.productId === id);
       const currentQty = idx >= 0 ? prev[idx].quantity : 0;
-      if (currentQty + 1 > available) {
-        swal.toast(`Stock insuficiente: disponible ${available}`, "warning");
+      if (currentQty + 1 > onHand) {
+        swal.toast(`Stock insuficiente: disponible ${onHand}`, "warning");
         return prev;
       }
       if (idx >= 0) {
@@ -241,6 +303,8 @@ export default function NewSalePage() {
         next[idx] = { ...next[idx], quantity: next[idx].quantity + 1 };
         return next;
       }
+      const net = parseFloat(String(p.sale_price || 0)) || 0;
+      const taxRate = parseFloat(String(p.tax_rate || 0)) || 0;
       return [
         ...prev,
         {
@@ -248,8 +312,8 @@ export default function NewSalePage() {
           sku: String(p.sku || ""),
           name: String(p.name || ""),
           quantity: 1,
-          unitPriceUsd: parseFloat(String(p.sale_price || 0)) || 0,
-          taxRate: parseFloat(String(p.tax_rate || 0)) || 0,
+          unitPriceUsd: net, // precio FINAL de lista (sale_price); IVA se desglosa en totales
+          taxRate,
           discountPercent: 0,
         },
       ];
@@ -284,13 +348,21 @@ export default function NewSalePage() {
     let subUsd = 0;
     let discountUsd = 0;
     let taxUsd = 0;
+    // unitPriceUsd = precio FINAL de lista (ya incluye IVA). Se desglosa base + IVA.
     for (const l of cart) {
-      const gross = l.quantity * l.unitPriceUsd;
-      const disc = gross * ((l.discountPercent || 0) / 100);
-      const net = gross - disc;
-      subUsd += net;
+      const finalGross = l.quantity * l.unitPriceUsd;
+      const disc = finalGross * ((l.discountPercent || 0) / 100);
+      const finalNetOfDisc = finalGross - disc;
       discountUsd += disc;
-      taxUsd += net * (l.taxRate / 100);
+      const rate = Number(l.taxRate || 0);
+      if (rate > 0) {
+        const base = finalNetOfDisc / (1 + rate / 100);
+        const iva = finalNetOfDisc - base;
+        subUsd += base;
+        taxUsd += iva;
+      } else {
+        subUsd += finalNetOfDisc;
+      }
     }
     const totalUsd = subUsd + taxUsd;
     const r = rate > 0 ? rate : 0;
@@ -298,7 +370,37 @@ export default function NewSalePage() {
   }, [cart, rate]);
 
   const payment = usePaymentLogic({ totalUsd: totals.totalUsd, rate });
-  const { payMode, setPayMode, payLines, setPayLines, payLinesUsdTotal, updateLine, addLine, removeLine, resetLines } = payment;
+  const {
+    payMode,
+    setPayMode,
+    payLines,
+    setPayLines,
+    payLinesUsdTotal,
+    updateLine,
+    setAmountCapped,
+    commitAmount,
+    addLine,
+    removeLine,
+    resetLines,
+    syncToTotal,
+    isLockedSingleFull,
+  } = payment;
+  const addPayLine = addLine;
+  const removePayLine = removeLine;
+  const updatePayLine = updateLine;
+  const onPayAmountChange = (id: string, value: string) => {
+    if (isLockedSingleFull) return;
+    setAmountCapped(id, value);
+  };
+  const onPayAmountBlur = (id: string) => {
+    if (isLockedSingleFull) return;
+    commitAmount(id);
+  };
+
+  useEffect(() => {
+    if (payMode === "credit") return;
+    syncToTotal();
+  }, [payMode, totals.totalUsd, rate, payLines.length, syncToTotal]);
 
   const updateDiscount = (productId: string, discountPercent: number) => {
     const maxDisc = parseFloat(String(companySettings?.max_line_discount_percent ?? 20)) || 20;
@@ -343,43 +445,59 @@ export default function NewSalePage() {
       await swal.error("Contexto incompleto", "Selecciona empresa y sucursal.");
       return;
     }
-    if (!customer) {
-      await swal.error("Cliente requerido", "Selecciona el cliente de la venta.");
+    if (invoiceMode === "personalizada" && !canFiscal) {
+      await swal.error(
+        "Plan sin facturación fiscal",
+        "Su plan solo permite comprobantes (ticket). Actualice al plan Profesional para factura personalizada."
+      );
+      return;
+    }
+    if (invoiceMode === "personalizada" && !customer) {
+      await swal.error(
+        "Factura personalizada",
+        "Selecciona un cliente con RIF/cédula, o cambia a «Consumidor final»."
+      );
       return;
     }
     if (!warehouse) {
       await swal.error("Almacén requerido", "Selecciona el almacén de salida.");
       return;
     }
-    const requireCash = Boolean(companySettings?.require_cash_session_on_sale);
-    if (requireCash && !cashSession) {
+    if (!cashSessions.length) {
       await swal.error(
-        "Caja requerida",
-        "Esta empresa exige una sesión de caja abierta. Abre caja y selecciónala antes de cobrar."
+        "Caja cerrada",
+        "No hay ninguna sesión de caja abierta. Abre caja en el módulo Caja antes de vender."
       );
       return;
     }
-    if (!cashSession && cashSessions.length > 0) {
-      const ok = await swal.confirm(
-        "Sin sesión de caja",
-        "No hay caja seleccionada. ¿Continuar de todos modos?",
-        "Continuar"
+    if (!cashSession) {
+      await swal.error(
+        "Caja requerida",
+        "Selecciona la sesión de caja abierta para registrar esta venta."
       );
-      if (!ok) return;
+      return;
     }
     if (!cart.length) {
       await swal.error("Sin productos", "Agrega al menos un producto al ticket.");
       return;
     }
-    // Prefill: si hay una sola línea, carga el total; si hay varias, deja el resto en la última
+    // Sincronizar montos con total (1 método = total; varios = restante en última)
     setPayLines((prev) => {
-      if (!prev.length) return prev;
+      if (!prev.length) {
+        return [
+          {
+            id: "1",
+            payment_method: "",
+            currency: "USD",
+            amount: totals.totalUsd > 0 ? String(Number(totals.totalUsd.toFixed(4))) : "",
+            reference: "",
+          },
+        ];
+      }
       if (prev.length === 1) {
         const cur = prev[0].currency;
         const disp =
-          cur === "VES" && rate > 0
-            ? totals.totalUsd * rate
-            : totals.totalUsd;
+          cur === "VES" && rate > 0 ? totals.totalUsd * rate : totals.totalUsd;
         return [
           {
             ...prev[0],
@@ -387,9 +505,9 @@ export default function NewSalePage() {
           },
         ];
       }
-      // Varias líneas: vaciar montos y poner todo el saldo en la última
-      const cleared = prev.map((l, i) =>
-        i === prev.length - 1 ? l : { ...l, amount: "" }
+      // Varias: vaciar todas menos última = restante total
+      const cleared = prev.map((l, idx) =>
+        idx === prev.length - 1 ? l : { ...l, amount: "" }
       );
       const last = cleared[cleared.length - 1];
       const disp =
@@ -469,12 +587,28 @@ export default function NewSalePage() {
       if (!ok) return;
     }
 
+    if (payMode === "credit" && !customer) {
+      await swal.error(
+        "Crédito",
+        "Las ventas a crédito requieren cliente identificado."
+      );
+      return;
+    }
+    if (invoiceMode === "personalizada" && !customer) {
+      await swal.error(
+        "Factura personalizada",
+        "Selecciona un cliente con RIF/cédula antes de cobrar."
+      );
+      return;
+    }
+
     setSubmitting(true);
     try {
+      const isPersonalized = invoiceMode === "personalizada" && canFiscal;
       const sale = await createSale({
         branch: branchId,
         warehouse,
-        customer,
+        customer: customer || undefined,
         channel: channel || undefined,
         cash_session: cashSession || undefined,
         exchange_rate: rate > 0 ? String(rate) : "0",
@@ -483,21 +617,30 @@ export default function NewSalePage() {
           rate > 0 ? `Tasa USD/VES ${rate} (${rateMode})` : "",
           payMode === "credit" ? "Venta a crédito" : "",
           payMode === "partial" ? "Abono parcial mixto" : "",
+          isPersonalized ? "Factura personalizada" : "Consumidor final",
         ]
           .filter(Boolean)
           .join(" | "),
-        lines: cart.map((l) => ({
-          product: l.productId,
-          quantity: String(l.quantity),
-          unit_price: String(l.unitPriceUsd),
-          discount_percent: String(l.discountPercent || 0),
-          tax_rate: String(l.taxRate),
-          description: `${l.sku} ${l.name}`.trim(),
-        })),
+        lines: cart.map((l) => {
+          const rate = Number(l.taxRate || 0);
+          // Lista = precio final; backend espera neto (máx 4 decimales del modelo)
+          const unitNet =
+            rate > 0 ? l.unitPriceUsd / (1 + rate / 100) : l.unitPriceUsd;
+          const unitNetRounded = Math.round(unitNet * 1e4) / 1e4;
+          return {
+            product: l.productId,
+            quantity: String(Math.round(Number(l.quantity) * 1e4) / 1e4),
+            unit_price: String(unitNetRounded),
+            discount_percent: String(Math.round(Number(l.discountPercent || 0) * 100) / 100),
+            tax_rate: String(Math.round(Number(l.taxRate || 0) * 100) / 100),
+            description: `${l.sku} ${l.name}`.trim(),
+          };
+        }),
       });
 
-      await confirmSale(String(sale.id));
-
+      // Pagos van EN la confirmación (atómico). Si se confirman sin pagos,
+      // amount_due = total y el backend exige crédito.
+      const paymentsPayload: Record<string, unknown>[] = [];
       if (payMode !== "credit") {
         const validLines = payLines.filter(
           (l) => l.payment_method && (parseFloat(l.amount || "0") || 0) > 0
@@ -511,7 +654,7 @@ export default function NewSalePage() {
           const change = i === validLines.length - 1 ? Math.max(amountUsd - applied, 0) : 0;
           remaining = Math.max(remaining - applied, 0);
           if (applied <= 0 && change <= 0) continue;
-          await paySale(String(sale.id), {
+          paymentsPayload.push({
             payment_method: line.payment_method,
             amount: String((applied > 0 ? applied : amountUsd).toFixed(4)),
             currency: "USD",
@@ -524,17 +667,182 @@ export default function NewSalePage() {
         }
       }
 
-      await swal.success(
+      const confirmed = (await confirmSale(String(sale.id), {
+        payments: paymentsPayload,
+        issue_document: true,
+        prefer_fiscal: isPersonalized,
+        create_fiscal_draft: isPersonalized,
+        invoice_mode: isPersonalized ? "personalizada" : "final",
+      })) as {
+        id?: string;
+        number?: string;
+        fiscal_documents?: Array<{
+          id: string;
+          number: string;
+          control_number?: string;
+          is_fiscal?: boolean;
+        }>;
+        fiscal_document_error?: string;
+      };
+
+      const docs = confirmed?.fiscal_documents || [];
+      const primaryDoc = docs[0] || null;
+      if (!primaryDoc && confirmed?.fiscal_document_error) {
+        await swal.error(
+          "Documento no generado",
+          confirmed.fiscal_document_error
+        );
+      }
+      const docHint = primaryDoc
+        ? `Doc. ${primaryDoc.number}${
+            primaryDoc.control_number ? ` · Control ${primaryDoc.control_number}` : ""
+          }`
+        : `Venta ${sale.number || ""}`;
+
+      const title =
         payMode === "credit"
           ? "Venta a crédito"
           : payMode === "partial"
             ? "Abono registrado"
-            : "Venta cobrada",
-        `Documento ${sale.number || ""} procesado correctamente.`
-      );
+            : "Venta cobrada";
+
+      // Capturar datos para impresión antes de limpiar
+      const printCart = [...cart];
+      const printTotal = totals.totalUsd;
+      const printBase = totals.subUsd;
+      const printTax = totals.taxUsd;
+      const printRate = rate;
+      const printCustomer = custLabel;
+      const printSaleRef = String(sale.number || confirmed?.number || "");
+      // Número de documento = serie fiscal/ticket (F-00000001), NO el VT- de la venta
+      const printDocNumber = String(primaryDoc?.number || printSaleRef || "—");
+      const printControl = String(primaryDoc?.control_number || "—");
+      const printIsFiscal = Boolean(primaryDoc?.is_fiscal) || isPersonalized;
+      const printDocTitle = printIsFiscal ? "FACTURA" : "COMPROBANTE";
+
+      // Limpiar ticket y quedarse en punto de venta (sin ir al historial)
       setCart([]);
+      await reloadStock();
       setStep(1);
-      router.push(`/sales/${sale.id}`);
+
+      // Diálogo único: Imprimir o Nueva venta
+      const action = await swal.afterSale({
+        title,
+        docLabel: docHint,
+        modeLabel: isPersonalized ? "Factura personalizada" : "Consumidor final",
+      });
+
+      if (action === "print") {
+        // Preferir PDF oficial del backend si hay documento emitido
+        if (primaryDoc?.id) {
+          try {
+            await openFiscalDocumentPdf(String(primaryDoc.id));
+          } catch {
+            /* fallback a impresión local abajo */
+          }
+        }
+        const win = window.open("", "_blank", "width=800,height=600");
+        if (win) {
+          const lines = printCart
+            .map((l) => {
+              const unit = l.unitPriceUsd || 0; // precio final de lista
+              const rateL = Number(l.taxRate || 0);
+              const lineFinal =
+                (l.quantity || 0) * unit * (1 - (l.discountPercent || 0) / 100);
+              const lineBase = rateL > 0 ? lineFinal / (1 + rateL / 100) : lineFinal;
+              const lineIva = lineFinal - lineBase;
+              return `<tr>
+                <td>${l.sku || ""} ${l.name || ""}</td>
+                <td class="right">${l.quantity}</td>
+                <td class="right">${unit.toFixed(2)}</td>
+                <td class="right">${lineBase.toFixed(2)}</td>
+                <td class="right">${lineIva.toFixed(2)}</td>
+                <td class="right">${lineFinal.toFixed(2)}</td>
+              </tr>`;
+            })
+            .join("");
+          const companyName = companySettings?.legal_name || "Empresa";
+          const companyRif = companySettings?.tax_id || "";
+          const imprentaName = companySettings?.imprenta_name || "";
+          const imprentaRif = companySettings?.imprenta_tax_id || "";
+          const imprentaAuth = companySettings?.imprenta_authorization || "";
+          const controlNote =
+            printControl !== "—" && !imprentaName
+              ? `<p style="font-size:9px;color:#666">N° control correlativo de serie interna (sin imprenta digital integrada). Configure el rango oficial en Fiscal → Series cuando disponga de proveedor/autorización.</p>`
+              : "";
+          win.document.write(`
+            <html><head><title>${printDocTitle} ${printDocNumber}</title>
+            <style>
+              body{font-family:Arial,sans-serif;padding:20px;font-size:12px}
+              table{width:100%;border-collapse:collapse;margin:10px 0}
+              th,td{padding:4px 8px;border-bottom:1px solid #ddd}
+              .right{text-align:right}.bold{font-weight:bold}.center{text-align:center}
+              .header{border-bottom:2px solid #000;padding-bottom:10px;margin-bottom:10px}
+              .footer{border-top:1px solid #000;margin-top:20px;padding-top:10px;font-size:10px}
+            </style>
+            </head><body>
+            <div class="header center">
+              <h2 style="margin:0">${companyName}</h2>
+              ${companyRif ? `<p style="margin:2px">RIF: ${companyRif}</p>` : ""}
+              <h1 style="margin:10px 0">${printDocTitle}</h1>
+              <p style="margin:0;font-size:10px">${
+                printIsFiscal
+                  ? "Documento fiscal · Representación impresa"
+                  : "Comprobante no fiscal · Uso interno / consumidor final"
+              }</p>
+            </div>
+            <div style="display:flex;justify-content:space-between;margin-bottom:10px">
+              <div>
+                <p><strong>N° ${printIsFiscal ? "Factura" : "Comprobante"}:</strong> ${printDocNumber}</p>
+                <p><strong>N° Control:</strong> ${printControl}</p>
+                <p style="font-size:10px;color:#555"><strong>Ref. venta:</strong> ${printSaleRef || "—"}</p>
+              </div>
+              <div class="right">
+                <p><strong>Fecha:</strong> ${new Date().toLocaleDateString("es-VE")}</p>
+                <p><strong>Hora:</strong> ${new Date().toLocaleTimeString("es-VE")}</p>
+              </div>
+            </div>
+            <p><strong>Cliente:</strong> ${printCustomer}</p>
+            <table>
+              <thead><tr>
+                <th>Descripción</th><th class="right">Cant.</th><th class="right">P.Unit</th>
+                <th class="right">Base</th><th class="right">IVA</th><th class="right">Total</th>
+              </tr></thead>
+              <tbody>${lines}</tbody>
+            </table>
+            <div class="right">
+              <p>Base imponible: $${(printBase || 0).toFixed(2)}</p>
+              <p>IVA: $${(printTax || 0).toFixed(2)}</p>
+              <p class="bold">Total: $${(printTotal || 0).toFixed(2)} USD</p>
+              ${
+                printRate > 0
+                  ? `<p>Equivalente: Bs ${((printTotal || 0) * printRate).toFixed(2)}</p>
+                     <p style="font-size:10px">Tasa: ${printRate} Bs/USD</p>`
+                  : ""
+              }
+            </div>
+            <div class="footer center">
+              ${imprentaName ? `<p>Imprenta digital: ${imprentaName}${imprentaRif ? ` · RIF: ${imprentaRif}` : ""}</p>` : ""}
+              ${imprentaAuth ? `<p>Autorización: ${imprentaAuth}</p>` : ""}
+              ${controlNote}
+              <p>Representación impresa del documento emitido en SIGE</p>
+            </div>
+            </body></html>
+          `);
+          win.document.close();
+          win.focus();
+          setTimeout(() => {
+            win.print();
+          }, 300);
+        } else if (!primaryDoc?.id) {
+          await swal.error(
+            "Sin documento para imprimir",
+            confirmed?.fiscal_document_error ||
+              "La venta se cobró, pero no se emitió factura/comprobante. Verifique series (TICKET/FACT) en Fiscal."
+          );
+        }
+      }
+      // "Nueva venta" / cancel → ya estamos en paso 1 con carrito vacío
     } catch (err) {
       await swal.error("No se completó la venta", getErrorMessage(err));
     } finally {
@@ -552,31 +860,62 @@ export default function NewSalePage() {
     : "Sin cliente";
 
 
-  // Atajos de teclado
+  // Atajos de teclado (estilo POS)
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
       const isInput = target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT";
 
-      // F2: enfocar búsqueda (solo paso 1)
+      // F2: enfocar búsqueda
       if (e.key === "F2") {
         e.preventDefault();
-        if (step === 1) {
-          const input = document.querySelector<HTMLInputElement>('input[placeholder*="Buscar"]');
-          input?.focus();
-          input?.select();
+        const input = document.querySelector<HTMLInputElement>('input[placeholder*="Buscar"]');
+        input?.focus();
+        input?.select();
+        return;
+      }
+
+      // F3: pago exacto (si estamos en paso 2)
+      if (e.key === "F3" && step === 2) {
+        e.preventDefault();
+        // Set payment to exact total
+        if (payLines.length > 0) {
+          updateLine(0, "amount", String(totals.totalUsd.toFixed(2)));
         }
         return;
       }
 
-      // Escape: volver al paso 1 si estamos en paso 2
-      if (e.key === "Escape" && step === 2 && !isInput) {
+      // F4: ir a cobro o confirmar
+      if (e.key === "F4") {
         e.preventDefault();
-        setStep(1);
+        if (step === 1 && cart.length > 0) {
+          setStep(2);
+        } else if (step === 2) {
+          document.getElementById("checkout-btn")?.click();
+        }
         return;
       }
 
-      // Enter en búsqueda: agregar primer producto filtrado
+      // Escape: limpiar o volver
+      if (e.key === "Escape" && !isInput) {
+        e.preventDefault();
+        if (step === 2) {
+          setStep(1);
+        } else {
+          setCart([]);
+          setSearch("");
+        }
+        return;
+      }
+
+      // Delete: quitar última línea
+      if (e.key === "Delete" && !isInput && cart.length > 0) {
+        e.preventDefault();
+        setCart((prev) => prev.slice(0, -1));
+        return;
+      }
+
+      // Enter en búsqueda: agregar primer producto
       if (e.key === "Enter" && isInput && (target as HTMLInputElement).placeholder?.includes("Buscar")) {
         e.preventDefault();
         if (filteredProducts.length > 0) {
@@ -586,14 +925,7 @@ export default function NewSalePage() {
         return;
       }
 
-      // Ctrl+Enter: ir a cobro si hay items
-      if (e.key === "Enter" && e.ctrlKey && step === 1 && cart.length > 0) {
-        e.preventDefault();
-        setStep(2);
-        return;
-      }
-
-      // + / - para ajustar cantidad del último ítem (cuando no está en input)
+      // + / - para ajustar cantidad
       if (!isInput && (e.key === "+" || e.key === "=")) {
         e.preventDefault();
         if (cart.length > 0) {
@@ -613,7 +945,72 @@ export default function NewSalePage() {
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [step, cart, filteredProducts]);
+  }, [step, cart, filteredProducts, payLines, totals]);
+
+
+  const searchCustomer = (q: string) => {
+    setCustomerQuery(q);
+    const needle = q.trim().toLowerCase();
+    if (!needle) {
+      setCustomerMatches([]);
+      return;
+    }
+    const matches = customers.filter((c) => {
+      const tax = String(c.tax_id || "").toLowerCase();
+      const name = String(
+        c.display_name || c.full_name || c.legal_name || c.trade_name || ""
+      ).toLowerCase();
+      const code = String(c.code || "").toLowerCase();
+      return tax.includes(needle) || name.includes(needle) || code.includes(needle);
+    });
+    setCustomerMatches(matches.slice(0, 12));
+  };
+
+  const pickCustomer = (c: Record<string, unknown>) => {
+    setCustomer(String(c.id));
+    const tax = String(c.tax_id || "");
+    const name = String(c.full_name || c.legal_name || c.display_name || c.code || "");
+    setCustomerQuery(tax ? `${tax} — ${name}` : name);
+    setCustomerMatches([]);
+    setShowCreateCustomer(false);
+  };
+
+  const openCreateFromQuery = () => {
+    const q = customerQuery.trim();
+    const compact = q.replace(/\s/g, "");
+    const looksLikeId = /^[VEJPG0-9\-]+$/i.test(compact) && compact.length >= 5;
+    setNewCust({
+      tax_id: looksLikeId ? compact.toUpperCase() : "",
+      full_name: looksLikeId ? "" : q,
+      phone: "",
+      email: "",
+    });
+    setShowCreateCustomer(true);
+  };
+
+  const submitNewCustomer = async () => {
+    if (!newCust.tax_id.trim() && !newCust.full_name.trim()) {
+      await swal.error("Datos", "Indica cédula/RIF o nombre del comprador.");
+      return;
+    }
+    try {
+      const created = (await createCustomer({
+        tax_id: newCust.tax_id.trim(),
+        full_name: newCust.full_name.trim() || newCust.tax_id.trim(),
+        legal_name: newCust.full_name.trim() || newCust.tax_id.trim(),
+        phone: newCust.phone.trim(),
+        email: newCust.email.trim(),
+        person_type: "natural",
+        classification: "occasional",
+        credit_limit: 0,
+      })) as Record<string, unknown>;
+      setCustomers((prev) => [created, ...prev]);
+      pickCustomer(created);
+      await swal.success("Cliente creado", "Seleccionado para esta venta.");
+    } catch (e) {
+      await swal.error("No se creó el cliente", getErrorMessage(e));
+    }
+  };
 
   return (
     <>
@@ -622,11 +1019,7 @@ export default function NewSalePage() {
         {/* Step indicator */}
         <div className="flex items-center gap-3">
           <div
-            className={`flex items-center gap-2 px-4 py-2 rounded-2xl shadow-sm border text-sm font-bold ${
-              step === 1
-                ? "bg-[#EF7522] text-white border-[#EF7522]"
-                : "bg-white text-gray-500 border-gray-200"
-            }`}
+            className={step === 1 ? "sige-step-active" : "sige-step-idle"}
           >
             <span className="w-6 h-6 rounded-full bg-white/20 flex items-center justify-center text-xs">
               1
@@ -635,11 +1028,7 @@ export default function NewSalePage() {
           </div>
           <div className="h-px flex-1 max-w-[3rem] bg-gray-300" />
           <div
-            className={`flex items-center gap-2 px-4 py-2 rounded-2xl shadow-sm border text-sm font-bold ${
-              step === 2
-                ? "bg-[#EF7522] text-white border-[#EF7522]"
-                : "bg-white text-gray-500 border-gray-200"
-            }`}
+            className={step === 2 ? "sige-step-active" : "sige-step-idle"}
           >
             <span className="w-6 h-6 rounded-full bg-black/5 flex items-center justify-center text-xs">
               2
@@ -652,9 +1041,9 @@ export default function NewSalePage() {
         {step === 1 && (
           <div className="space-y-3">
             {/* Context card */}
-            <section className="sige-card p-3 space-y-2">
+            <section className="sige-form-section">
               <div className="flex justify-between items-center gap-2 flex-wrap">
-                <h2 className="sige-title text-base">Datos de la venta</h2>
+                <h2 className="sige-section-title-accent">Datos de la venta</h2>
                 {sellerLabel && (
                   <span className="text-xs font-bold text-gray-500 bg-gray-100 px-3 py-1 rounded-full">
                     Vendedor: {sellerLabel}
@@ -663,48 +1052,136 @@ export default function NewSalePage() {
               </div>
               <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-2">
                 <div>
-                  <label className="sige-label">Cliente *</label>
-                  <select
-                    className="sige-input font-semibold"
-                    value={customer}
-                    onChange={(e) => setCustomer(e.target.value)}
-                  >
-                    <option value="">Seleccionar cliente…</option>
-                    {customers.map((c) => (
-                      <option key={String(c.id)} value={String(c.id)}>
-                        {String(c.display_name || c.full_name || c.legal_name || c.code)}
-                        {c.tax_id ? ` · ${c.tax_id}` : ""}
-                      </option>
-                    ))}
-                  </select>
-                  <div className="flex gap-2 mt-1.5 items-center flex-wrap">
-                    <button
-                      type="button"
-                      className="text-xs font-bold text-[#EF7522] hover:underline"
-                      onClick={() => {
-                        const walk = customers.find(
-                          (c) =>
-                            String(c.code).toUpperCase() === "WALK-IN" ||
-                            String(c.classification) === "occasional"
-                        );
-                        if (walk) {
-                          setCustomer(String(walk.id));
-                          swal.toast("Cliente ocasional seleccionado", "info");
-                        } else {
-                          swal.error(
-                            "Sin cliente ocasional",
-                            "Ejecuta seed_demo o crea el cliente código WALK-IN."
-                          );
-                        }
+                  {/* Tipo de documento según plan */}
+                  <div className="mb-3 md:col-span-2">
+                    <span className="sige-label">Tipo de documento</span>
+                    {canFiscal ? (
+                      <div className="mt-1 grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          className={`rounded-lg border px-2 py-2 text-xs font-semibold transition ${
+                            invoiceMode === "final"
+                              ? "border-[#EF7522] bg-orange-50 text-[#EF7522]"
+                              : "border-slate-200 bg-white text-slate-600 hover:border-slate-300"
+                          }`}
+                          onClick={() => setInvoiceMode("final")}
+                        >
+                          Consumidor final
+                          <span className="mt-0.5 block text-[10px] font-normal opacity-80">
+                            Predeterminado · ticket
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          className={`rounded-lg border px-2 py-2 text-xs font-semibold transition ${
+                            invoiceMode === "personalizada"
+                              ? "border-[#EF7522] bg-orange-50 text-[#EF7522]"
+                              : "border-slate-200 bg-white text-slate-600 hover:border-slate-300"
+                          }`}
+                          onClick={() => setInvoiceMode("personalizada")}
+                        >
+                          Factura personalizada
+                          <span className="mt-0.5 block text-[10px] font-normal opacity-80">
+                            {canDigital ? "Fiscal · digital en plan" : "Con RIF / FACT"}
+                          </span>
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="mt-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
+                        <span className="font-bold">Comprobante (ticket)</span>
+                        <span className="mt-0.5 block text-[10px] text-slate-500">
+                          Plan {planName || "Básico"}: sin facturación fiscal. Profesional habilita FACT
+                          {canDigital ? " y emisión digital" : ""}.
+                        </span>
+                      </div>
+                    )}
+                    {canFiscal && canDigital && invoiceMode === "personalizada" && (
+                      <p className="mt-1 text-[10px] text-sky-700">
+                        Emisión digital disponible según proveedor configurado.
+                      </p>
+                    )}
+                  </div>
+                  <label className="sige-label">
+                    Cliente{invoiceMode === "personalizada" ? " * " : " "}
+                    (cédula / nombre)
+                    {invoiceMode === "final" ? " — opcional" : ""}
+                  </label>
+                  <div className="relative">
+                    <input
+                      className="sige-input font-semibold"
+                      placeholder="Escribe cédula, RIF o nombre…"
+                      value={customerQuery}
+                      onChange={(e) => {
+                        setCustomer("");
+                        searchCustomer(e.target.value);
                       }}
-                    >
-                      Cliente ocasional
-                    </button>
+                      autoComplete="off"
+                    />
+                    {customerQuery.trim() && !customer && (
+                      <ul className="absolute z-30 mt-1 max-h-56 w-full overflow-auto rounded-xl border border-gray-200 bg-white shadow-lg">
+                        {customerMatches.map((c) => (
+                          <li key={String(c.id)}>
+                            <button
+                              type="button"
+                              className="w-full px-3 py-2 text-left text-sm hover:bg-orange-50"
+                              onClick={() => pickCustomer(c)}
+                            >
+                              <span className="font-bold text-[#20272B]">
+                                {String(c.tax_id || "Sin doc.")}
+                              </span>
+                              <span className="text-gray-500">
+                                {" — "}
+                                {String(
+                                  c.full_name ||
+                                    c.legal_name ||
+                                    c.display_name ||
+                                    c.code ||
+                                    ""
+                                )}
+                              </span>
+                            </button>
+                          </li>
+                        ))}
+                        <li className="border-t border-gray-100">
+                          <button
+                            type="button"
+                            className="w-full px-3 py-2.5 text-left text-sm font-bold text-[#EF7522] hover:bg-orange-50"
+                            onClick={openCreateFromQuery}
+                          >
+                            + Crear comprador
+                            {customerMatches.length === 0
+                              ? " (sin coincidencias)"
+                              : " nuevo…"}
+                          </button>
+                        </li>
+                      </ul>
+                    )}
+                  </div>
+                  <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                    {!customer && customerQuery.trim() && customerMatches.length === 0 && (
+                      <span className="text-xs text-gray-400">
+                        Sin coincidencias — usa &quot;Crear comprador&quot; en la lista
+                      </span>
+                    )}
                     {selectedCustomer && (
                       <span className="text-xs font-medium text-gray-500">
-                        Crédito $ {money(parseFloat(String(selectedCustomer.credit_limit || 0)) || 0)}
+                        Crédito ${" "}
+                        {money(parseFloat(String(selectedCustomer.credit_limit || 0)) || 0)}
                         {selectedCustomer.credit_blocked ? " · BLOQUEADO" : ""}
                       </span>
+                    )}
+                    {customer && (
+                      <button
+                        type="button"
+                        className="text-xs font-bold text-gray-400 hover:text-red-500"
+                        onClick={() => {
+                          setCustomer("");
+                          setCustomerQuery("");
+                          setCustomerMatches([]);
+                        }}
+                      >
+                        Cambiar comprador
+                      </button>
                     )}
                   </div>
                 </div>
@@ -820,8 +1297,8 @@ export default function NewSalePage() {
               <section className="xl:col-span-3 sige-card flex flex-col overflow-hidden min-h-[18rem]">
                 <div className="p-2 border-b border-gray-100 space-y-2 bg-gradient-to-b from-white to-gray-50/40">
                   <div className="flex items-center justify-between">
-                    <h2 className="sige-title text-base">Catálogo</h2>
-                    <span className="text-[10px] font-bold text-gray-400">F2 buscar · Enter agregar · Ctrl+Enter cobrar</span>
+                    <h2 className="sige-section-title-accent">Catálogo</h2>
+                    <span className="text-[10px] font-bold text-gray-400">F2 buscar · F3 exacto · F4 cobrar · Del quitar · Esc limpiar</span>
                   </div>
                   <input
                     autoFocus
@@ -856,13 +1333,18 @@ export default function NewSalePage() {
                   )}
                   {!loadingCatalog &&
                     filteredProducts.map((p) => {
-                      const priceUsd = parseFloat(String(p.sale_price || 0)) || 0;
+                      // sale_price del catálogo = precio FINAL al público
+                      const priceFinal = parseFloat(String(p.sale_price || 0)) || 0;
+                      const taxR = parseFloat(String(p.tax_rate || 0)) || 0;
+                      const pid = String(p.id);
+                      const stockLeft = availableStock(pid);
                       return (
                         <button
-                          key={String(p.id)}
+                          key={pid}
                           type="button"
                           onClick={() => addProduct(p)}
-                          className="w-full text-left px-5 py-4 hover:bg-orange-50/90 transition flex items-center justify-between gap-4 border-b border-gray-100"
+                          disabled={stockLeft <= 0 && (stockMap[pid] ?? 0) >= 0}
+                          className="w-full text-left px-5 py-4 hover:bg-orange-50/90 transition flex items-center justify-between gap-4 border-b border-gray-100 disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                           <div className="min-w-0">
                             <div className="font-bold text-[15px] text-[#20272B] truncate">
@@ -871,25 +1353,27 @@ export default function NewSalePage() {
                             <div className="text-xs font-semibold text-gray-400 mt-0.5">
                               {String(p.sku)}
                               {p.barcode ? ` · ${String(p.barcode)}` : ""}
+                              {taxR > 0 ? ` · IVA ${taxR}%` : " · Exento"}
                             </div>
                           </div>
                           <div className="text-right shrink-0 pl-2">
                             <div className="text-base font-bold text-[#EF7522]">
-                              $ {money(priceUsd)}
+                              $ {money(priceFinal)}
+                              <span className="text-[10px] font-semibold text-gray-400 ml-1">c/IVA</span>
                             </div>
                             <div className="text-xs font-semibold text-gray-500">
-                              Bs {rate > 0 ? money(priceUsd * rate) : "—"}
+                              Bs {rate > 0 ? money(priceFinal * rate) : "—"}
                             </div>
                             <div
                               className={`text-[11px] font-bold mt-0.5 ${
-                                (stockMap[String(p.id)] ?? 0) <= 0
+                                stockLeft <= 0
                                   ? "text-red-500"
-                                  : (stockMap[String(p.id)] ?? 0) < 5
+                                  : stockLeft < 5
                                     ? "text-amber-600"
                                     : "text-emerald-600"
                               }`}
                             >
-                              Stock: {stockMap[String(p.id)] ?? "—"}
+                              Stock: {stockLeft}
                             </div>
                           </div>
                         </button>
@@ -907,7 +1391,7 @@ export default function NewSalePage() {
               <section className="xl:col-span-2 sige-card flex flex-col overflow-hidden shadow-lg shadow-orange-100/30 min-h-[18rem]">
                 <div className="px-5 py-4 border-b border-gray-100 flex justify-between items-center bg-white">
                   <div>
-                    <h2 className="sige-title text-base">Ticket</h2>
+                    <h2 className="sige-section-title-accent">Ticket</h2>
                     <p className="text-xs font-semibold text-gray-400 mt-0.5">{custLabel}</p>
                   </div>
                   <span className="text-sm font-bold text-[#EF7522] bg-orange-50 px-3 py-1 rounded-full">
@@ -951,18 +1435,22 @@ export default function NewSalePage() {
                         </div>
                         <div>
                           <span className="text-[10px] font-bold uppercase text-gray-400 block mb-0.5">
-                            Precio $
+                            Precio c/IVA
                           </span>
-                          <input
-                            type="number"
-                            min="0"
-                            step="any"
-                            className="sige-input !py-1.5 w-20 font-bold"
-                            value={l.unitPriceUsd}
-                            onChange={(e) =>
-                              updatePrice(l.productId, parseFloat(e.target.value) || 0)
-                            }
-                          />
+                          <div className="sige-input !py-1.5 w-24 font-bold bg-gray-50 text-gray-800 cursor-default select-none">
+                            {money(l.unitPriceUsd)}
+                          </div>
+                          <div className="text-[10px] text-gray-500 mt-0.5 leading-snug">
+                            {Number(l.taxRate) > 0 ? (
+                              <>
+                                Base {money(l.unitPriceUsd / (1 + l.taxRate / 100))}
+                                {" · "}
+                                IVA {l.taxRate}% {money(l.unitPriceUsd - l.unitPriceUsd / (1 + l.taxRate / 100))}
+                              </>
+                            ) : (
+                              "Exento de IVA"
+                            )}
+                          </div>
                         </div>
                         <div>
                           <span className="text-[10px] font-bold uppercase text-gray-400 block mb-0.5">
@@ -1017,12 +1505,16 @@ export default function NewSalePage() {
                       <span>- $ {money(totals.discountUsd)}</span>
                     </div>
                   )}
-                  <div className="flex justify-between text-sm font-semibold text-gray-500">
-                    <span>Subtotal + IVA</span>
-                    <span>$ {money(totals.totalUsd)}</span>
+                  <div className="flex justify-between text-sm font-semibold text-gray-600">
+                    <span>Base imponible</span>
+                    <span>$ {money(totals.subUsd)}</span>
+                  </div>
+                  <div className="flex justify-between text-sm font-semibold text-gray-600">
+                    <span>IVA</span>
+                    <span>$ {money(totals.taxUsd)}</span>
                   </div>
                   <div className="flex justify-between items-end">
-                    <span className="font-bold text-[#20272B]">Total</span>
+                    <span className="font-bold text-[#20272B]">Total (c/IVA)</span>
                     <div className="text-right">
                       <div className="text-2xl font-bold text-[#EF7522]">
                         $ {money(totals.totalUsd)}
@@ -1053,7 +1545,7 @@ export default function NewSalePage() {
               {/* Summary */}
               <section className="lg:col-span-2 sige-card p-5 space-y-4 h-fit lg:sticky lg:top-4 shadow-lg border-2 border-[#EF7522]/20">
                 <div className="flex items-center justify-between">
-                  <h2 className="sige-title text-base">Resumen del ticket</h2>
+                  <h2 className="sige-section-title-accent">Resumen del ticket</h2>
                   <span className="text-xs font-bold bg-[#EF7522]/10 text-[#EF7522] px-2 py-1 rounded-full">
                     {cart.length} ítem{cart.length !== 1 ? "s" : ""}
                   </span>
@@ -1157,9 +1649,8 @@ export default function NewSalePage() {
                       <div>
                         <div className="sige-label !mb-0">Métodos de pago</div>
                         <p className="text-xs font-medium text-gray-500 mt-1 max-w-xl">
-                          Al modificar un monto, el <strong>último método</strong> se ajusta solo
-                          con el saldo restante (según tasa). La suma no puede superar el total
-                          de la venta.
+                          Contado 1 método: monto fijo. Varios métodos: escribe en cualquier casilla y la otra
+                          queda con el restante (USD/Bs). Si te pasas del total, se ajusta solo.
                         </p>
                       </div>
                       <button
@@ -1196,9 +1687,14 @@ export default function NewSalePage() {
                             <select
                               className="sige-input font-semibold"
                               value={line.payment_method}
-                              onChange={(e) =>
-                                updatePayLine(line.id, { payment_method: e.target.value })
-                              }
+                              onChange={(e) => {
+                                const mid = e.target.value;
+                                const cur = resolveMethodCurrency(mid);
+                                updatePayLine(line.id, {
+                                  payment_method: mid,
+                                  currency: cur,
+                                });
+                              }}
                             >
                               <option value="">Seleccionar…</option>
                               {nonCreditMethods.map((m) => (
@@ -1211,32 +1707,40 @@ export default function NewSalePage() {
                           </div>
                           <div>
                             <label className="sige-label">Moneda</label>
-                            <select
-                              className="sige-input font-bold"
-                              value={line.currency}
-                              onChange={(e) =>
-                                updatePayLine(line.id, {
-                                  currency: e.target.value as "USD" | "VES",
-                                })
-                              }
-                            >
-                              <option value="USD">Dólares (USD)</option>
-                              <option value="VES">Bolívares (Bs)</option>
-                            </select>
+                            <div className="sige-input font-bold bg-gray-50 text-gray-700 cursor-not-allowed flex items-center">
+                              {line.currency === "VES" ? "Bolívares (Bs)" : "Dólares (USD)"}
+                            </div>
+                            <p className="text-[11px] font-medium text-gray-400 mt-1">
+                              Se define automáticamente según el método de pago.
+                            </p>
                           </div>
                           <div>
                             <label className="sige-label">
                               Monto {line.currency === "VES" ? "Bs" : "USD"}
                             </label>
                             <input
-                              type="number"
-                              step="any"
-                              min="0"
-                              className="sige-input font-bold text-base !py-3"
+                              type="text"
+                              inputMode="decimal"
+                              className={`sige-input font-bold text-base !py-3 ${
+                                isLockedSingleFull ? "bg-gray-50 text-gray-600 cursor-not-allowed" : ""
+                              }`}
                               placeholder="0.00"
                               value={line.amount}
+                              readOnly={isLockedSingleFull}
                               onChange={(e) => onPayAmountChange(line.id, e.target.value)}
+                              onBlur={() => onPayAmountBlur(line.id)}
                             />
+                            {isLockedSingleFull && (
+                              <p className="text-[11px] font-medium text-gray-400 mt-1">
+                                Contado con un solo método: el monto es el total (no editable).
+                                Agrega otro método para repartir el pago.
+                              </p>
+                            )}
+                            {!isLockedSingleFull && payMode === "full" && payLines.length >= 2 && (
+                              <p className="text-[11px] font-medium text-gray-400 mt-1">
+                                Al escribir aquí, la otra casilla se completa con el restante.
+                              </p>
+                            )}
                             {line.currency === "VES" && rate > 0 && line.amount && (
                               <p className="text-xs font-semibold text-gray-400 mt-1">
                                 ≈ $ {money(toUsd(parseFloat(line.amount) || 0, "VES"))}
@@ -1309,6 +1813,59 @@ export default function NewSalePage() {
           </div>
         )}
       </div>
+
+      {showCreateCustomer && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="sige-card w-full max-w-md space-y-3 p-5 shadow-xl">
+            <h3 className="sige-title">Nuevo cliente / comprador</h3>
+            <p className="text-xs text-gray-500">
+              La cédula o RIF no coincidió con un registro. Completa los datos para crearlo.
+            </p>
+            <label className="block">
+              <span className="sige-label">Cédula / RIF</span>
+              <input
+                className="sige-input font-semibold"
+                value={newCust.tax_id}
+                onChange={(e) => setNewCust((s) => ({ ...s, tax_id: e.target.value }))}
+                placeholder="V-12345678"
+              />
+            </label>
+            <label className="block">
+              <span className="sige-label">Nombre completo</span>
+              <input
+                className="sige-input font-semibold"
+                value={newCust.full_name}
+                onChange={(e) => setNewCust((s) => ({ ...s, full_name: e.target.value }))}
+                placeholder="Nombre y apellido"
+              />
+            </label>
+            <label className="block">
+              <span className="sige-label">Teléfono</span>
+              <input
+                className="sige-input"
+                value={newCust.phone}
+                onChange={(e) => setNewCust((s) => ({ ...s, phone: e.target.value }))}
+              />
+            </label>
+            <label className="block">
+              <span className="sige-label">Email</span>
+              <input
+                className="sige-input"
+                value={newCust.email}
+                onChange={(e) => setNewCust((s) => ({ ...s, email: e.target.value }))}
+              />
+            </label>
+            <div className="flex gap-2 pt-2">
+              <button type="button" className="sige-btn-ghost flex-1" onClick={() => setShowCreateCustomer(false)}>
+                Cancelar
+              </button>
+              <button type="button" className="sige-btn-primary flex-1" onClick={submitNewCustomer}>
+                Crear y usar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 }

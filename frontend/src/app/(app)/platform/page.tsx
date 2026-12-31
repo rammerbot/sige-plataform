@@ -1,27 +1,111 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { FormEvent, useEffect, useMemo, useState } from "react";
 import { TopBar } from "@/components/TopBar";
-import { DataTable } from "@/components/DataTable";
+import { EntityCardList, StatusBadge, CardAction } from "@/components/EntityCardList";
 import { LoadingState, ErrorState } from "@/components/ui/PageState";
 import { useAuth } from "@/context/AuthContext";
 import { api } from "@/lib/api";
 import { getErrorMessage } from "@/lib/errors";
 import { swal } from "@/lib/swal";
+import { SearchableSelect } from "@/components/ui/SearchableSelect";
+import { PlatformDashboardTab } from "@/components/platform/PlatformDashboardTab";
+
+
+type Tab = "dashboard" | "companies" | "plans" | "subscriptions" | "imprenta" | "users" | "create";
+
+const FEATURE_HELP: { key: string; label: string }[] = [
+  { key: "max_companies", label: "Empresas máx." },
+  { key: "max_branches", label: "Sucursales máx." },
+  { key: "max_warehouses", label: "Almacenes máx." },
+  { key: "max_users", label: "Usuarios máx." },
+  { key: "max_cash_registers", label: "Cajas máx." },
+  { key: "feature_pos", label: "POS (true/false)" },
+  { key: "feature_fiscal_invoicing", label: "Facturación fiscal" },
+  { key: "feature_non_fiscal_ticket", label: "Ticket no fiscal" },
+  { key: "feature_credit_debit_notes", label: "NC / ND" },
+  { key: "feature_digital_emission", label: "Emisión digital" },
+  { key: "feature_api", label: "API" },
+  { key: "max_fiscal_docs_month", label: "Tope docs fiscales/mes (0=ilimitado)" },
+];
 
 export default function PlatformPage() {
   const { user } = useAuth();
-  const [tab, setTab] = useState<"companies" | "plans" | "users" | "create">("tenants");
-  const [tenants, setTenants] = useState<Record<string, unknown>[]>([]);
-  const [plans, setPlans] = useState<Record<string, unknown>[]>();
-  const [users, setUsers] = useState<Record<string, unknown>[]>();
+  const [tab, setTab] = useState<Tab>("dashboard");
+  const [plans, setPlans] = useState<Record<string, unknown>[]>([]);
   const [companies, setCompanies] = useState<Record<string, unknown>[]>([]);
-  const [editingUser, setEditingUser] = useState<Record<string, unknown> | null>(null);
-  const [editingCompany, setEditingCompany] = useState<Record<string, unknown> | null>(null);
-  const [userForm, setUserForm] = useState({ email: "", first_name: "", last_name: "", password: "", is_active: true });
-  const [companyForm, setCompanyForm] = useState({ legal_name: "", trade_name: "", tax_id: "", phone: "", email: "", address: "" });
+  const [tenants, setTenants] = useState<Record<string, unknown>[]>([]);
+  const [subscriptions, setSubscriptions] = useState<Record<string, unknown>[]>([]);
+  const [users, setUsers] = useState<Record<string, unknown>[]>([]);
   const [loading, setLoading] = useState(false);
+  const [platformStats, setPlatformStats] = useState<Record<string, unknown> | null>(null);
+  const [statsDays, setStatsDays] = useState(30);
+
   const [error, setError] = useState<string | null>(null);
+
+  const [editingCompany, setEditingCompany] = useState<Record<string, unknown> | null>(null);
+  const [showCreateCompany, setShowCreateCompany] = useState(false);
+  const [imprentaCompanyId, setImprentaCompanyId] = useState("");
+  const [imprentaLoading, setImprentaLoading] = useState(false);
+  const [imprentaForm, setImprentaForm] = useState({
+    fiscal_enabled: false,
+    default_tax_rate: "16",
+    imprenta_name: "",
+    imprenta_tax_id: "",
+    imprenta_authorization: "",
+    control_assignment_date: "",
+  });
+  const [imprentaSeries, setImprentaSeries] = useState<
+    {
+      id: string;
+      code: string;
+      name: string;
+      document_type: string;
+      prefix: string;
+      next_number: number;
+      padding: number;
+      is_fiscal: boolean;
+      control_identifier: string;
+      control_number_from: number | null;
+      control_number_to: number | null;
+      control_number_next: number | null;
+    }[]
+  >([]);
+  const [imprentaCompanyLabel, setImprentaCompanyLabel] = useState("");
+
+  const [editTenantPlan, setEditTenantPlan] = useState<string>("");
+  const [companyForm, setCompanyForm] = useState({
+    legal_name: "",
+    trade_name: "",
+    tax_id: "",
+    phone: "",
+    email: "",
+    address: "",
+    city: "",
+    state: "",
+    imprenta_name: "",
+    imprenta_tax_id: "",
+    imprenta_authorization: "",
+    control_assignment_date: "",
+    fiscal_enabled: false,
+    default_tax_rate: "16",
+  });
+
+  const [editingPlan, setEditingPlan] = useState<Record<string, unknown> | null>(null);
+  const [featureDraft, setFeatureDraft] = useState<Record<string, string>>({});
+
+  const [assignForm, setAssignForm] = useState({ tenant: "", plan: "" });
+
+  const [newCompany, setNewCompany] = useState({
+    tenant: "",
+    code: "",
+    legal_name: "",
+    trade_name: "",
+    tax_id: "",
+    phone: "",
+    email: "",
+    address: "",
+  });
 
   const [form, setForm] = useState({
     tenant_name: "",
@@ -42,149 +126,132 @@ export default function PlatformPage() {
     plan_id: "",
   });
 
+  const loadStats = (days = statsDays) => {
+    api
+      .get(`/platform/stats/?days=${days}`)
+      .then((r) => setPlatformStats(r.data))
+      .catch(() => setPlatformStats(null));
+  };
+
   const load = () => {
+
     setLoading(true);
     setError(null);
     Promise.all([
-      api.get("/platform/tenants/").then((r) => r.data),
       api.get("/platform/plans/").then((r) => r.data),
-      api.get("/platform/users/").then((r) => r.data),
       api.get("/platform/companies/").then((r) => r.data),
+      api.get("/platform/tenants/").then((r) => r.data).catch(() => []),
+      api.get("/platform/subscriptions/").then((r) => r.data).catch(() => []),
+      api.get("/platform/users/").then((r) => r.data).catch(() => []),
     ])
-      .then(([t, p, u, c]) => {
-        setTenants(Array.isArray(t) ? t : t.results || []);
-        setPlans(Array.isArray(p) ? p : p.results || []);
-        setUsers(Array.isArray(u) ? u : u.results || []);
-        setCompanies(Array.isArray(c) ? c : c.results || []);
+      .then(([p, c, t, s, u]) => {
+        const list = (x: unknown) =>
+          Array.isArray(x) ? x : (x as { results?: unknown[] })?.results || [];
+        setPlans(list(p) as Record<string, unknown>[]);
+        setCompanies(list(c) as Record<string, unknown>[]);
+        setTenants(list(t) as Record<string, unknown>[]);
+        setSubscriptions(list(s) as Record<string, unknown>[]);
+        setUsers(list(u) as Record<string, unknown>[]);
       })
       .catch((e) => setError(getErrorMessage(e)))
       .finally(() => setLoading(false));
+    loadStats(statsDays);
   };
 
+  useEffect(() => {
+    load();
+  }, []);
 
-  const suspendTenant = async (id: string) => {
-    if (!await swal.confirm("¿Suspender este tenant?")) return;
-    try {
-      await api.post(`/platform/tenants/${id}/suspend/`);
-      await swal.success("Tenant suspendido");
-      load();
-    } catch (e) { await swal.error("Error", getErrorMessage(e)); }
-  };
-
-  const activateTenant = async (id: string) => {
-    try {
-      await api.post(`/platform/tenants/${id}/activate/`);
-      await swal.success("Tenant activado");
-      load();
-    } catch (e) { await swal.error("Error", getErrorMessage(e)); }
-  };
-
-  const deleteTenant = async (id: string) => {
-    if (!await swal.confirm("¿Eliminar este tenant? Esta acción no se puede deshacer.")) return;
-    try {
-      await api.delete(`/platform/tenants/${id}/`);
-      await swal.success("Tenant eliminado");
-      load();
-    } catch (e) { await swal.error("Error", getErrorMessage(e)); }
-  };
-
-
-  const suspendUser = async (id: string) => {
-    if (!await swal.confirm("¿Suspender este usuario?")) return;
-    try {
-      await api.post(`/platform/users/${id}/suspend/`);
-      await swal.success("Usuario suspendido");
-      load();
-    } catch (e) { await swal.error("Error", getErrorMessage(e)); }
-  };
-
-  const activateUser = async (id: string) => {
-    try {
-      await api.post(`/platform/users/${id}/activate/`);
-      await swal.success("Usuario activado");
-      load();
-    } catch (e) { await swal.error("Error", getErrorMessage(e)); }
-  };
-
-  const deleteUser = async (id: string) => {
-    if (!await swal.confirm("¿Eliminar este usuario?")) return;
-    try {
-      await api.delete(`/platform/users/${id}/`);
-      await swal.success("Usuario eliminado");
-      load();
-    } catch (e) { await swal.error("Error", getErrorMessage(e)); }
-  };
-
-
-  const suspendCompany = async (id: string) => {
-    if (!await swal.confirm("¿Suspender esta empresa?")) return;
-    try {
-      await api.post(`/platform/companies/${id}/suspend/`);
-      await swal.success("Empresa suspendida");
-      load();
-    } catch (e) { await swal.error("Error", getErrorMessage(e)); }
-  };
-
-  const activateCompany = async (id: string) => {
-    try {
-      await api.post(`/platform/companies/${id}/activate/`);
-      await swal.success("Empresa activada");
-      load();
-    } catch (e) { await swal.error("Error", getErrorMessage(e)); }
-  };
-
-  const deleteCompany = async (id: string) => {
-    if (!await swal.confirm("¿Eliminar esta empresa?")) return;
-    try {
-      await api.delete(`/platform/companies/${id}/`);
-      await swal.success("Empresa eliminada");
-      load();
-    } catch (e) { await swal.error("Error", getErrorMessage(e)); }
-  };
-
-
-  const openEditUser = (u: Record<string, unknown>) => {
-    setEditingUser(u);
-    setUserForm({
-      email: String(u.email || ""),
-      first_name: String(u.first_name || ""),
-      last_name: String(u.last_name || ""),
-      password: "",
-      is_active: Boolean(u.is_active),
+  const planById = useMemo(() => {
+    const m: Record<string, Record<string, unknown>> = {};
+    plans.forEach((p) => {
+      m[String(p.id)] = p;
     });
-  };
+    return m;
+  }, [plans]);
 
-  const saveUser = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editingUser?.id) return;
-    try {
-      const payload: Record<string, unknown> = {
-        email: userForm.email,
-        first_name: userForm.first_name,
-        last_name: userForm.last_name,
-        is_active: userForm.is_active,
-      };
-      if (userForm.password) payload.password = userForm.password;
-      await api.patch(`/platform/users/${editingUser.id}/`, payload);
-      await swal.success("Usuario actualizado");
-      setEditingUser(null);
-      load();
-    } catch (err) { await swal.error("Error", getErrorMessage(err)); }
-  };
+  const companyOptions = useMemo(
+    () =>
+      companies.map((c) => {
+        const name = String(c.trade_name || c.legal_name || c.code || "");
+        const rif = String(c.tax_id || "");
+        return {
+          value: String(c.id),
+          label: rif ? `${name} · ${rif}` : name,
+          searchText: `${name} ${rif} ${String(c.legal_name || "")} ${String(c.code || "")}`,
+        };
+      }),
+    [companies]
+  );
 
-  const openEditCompany = (c: Record<string, unknown>) => {
+  const tenantOptions = useMemo(
+    () =>
+      tenants.map((tn) => {
+        const name = String(tn.name || tn.slug || "");
+        const rif = String(tn.tax_id || "");
+        return {
+          value: String(tn.id),
+          label: rif ? `${name} · ${rif}` : name,
+          searchText: `${name} ${rif} ${String(tn.slug || "")} ${String(tn.legal_name || "")}`,
+        };
+      }),
+    [tenants]
+  );
+
+  const planOptions = useMemo(
+    () =>
+      plans.map((p) => ({
+        value: String(p.id),
+        label: `${String(p.name)} (${String(p.code)})`,
+        searchText: `${String(p.name)} ${String(p.code)}`,
+      })),
+    [plans]
+  );
+
+  const openEditCompany = async (c: Record<string, unknown>) => {
+    setShowCreateCompany(false);
     setEditingCompany(c);
+    setEditTenantPlan("");
+    let detail = c;
+    try {
+      const { data } = await api.get(`/platform/companies/${c.id}/`);
+      detail = data as Record<string, unknown>;
+      setEditingCompany(detail);
+    } catch {
+      /* usar fila de lista */
+    }
+    const settings = (detail.settings || {}) as Record<string, unknown>;
     setCompanyForm({
-      legal_name: String(c.legal_name || ""),
-      trade_name: String(c.trade_name || ""),
-      tax_id: String(c.tax_id || ""),
-      phone: String(c.phone || ""),
-      email: String(c.email || ""),
-      address: String(c.address || ""),
+      legal_name: String(detail.legal_name || ""),
+      trade_name: String(detail.trade_name || ""),
+      tax_id: String(detail.tax_id || ""),
+      phone: String(detail.phone || ""),
+      email: String(detail.email || ""),
+      address: String(detail.address || ""),
+      city: String(detail.city || ""),
+      state: String(detail.state || ""),
+      imprenta_name: String(settings.imprenta_name || ""),
+      imprenta_tax_id: String(settings.imprenta_tax_id || ""),
+      imprenta_authorization: String(settings.imprenta_authorization || ""),
+      control_assignment_date: String(settings.control_assignment_date || "").slice(0, 10),
+      fiscal_enabled: Boolean(settings.fiscal_enabled),
+      default_tax_rate: String(settings.default_tax_rate ?? "16"),
     });
+    // Plan del tenant (si está en suscripciones cargadas)
+    const tenantId = String(
+      (detail.tenant as { id?: string })?.id || detail.tenant || ""
+    );
+    const sub = subscriptions.find(
+      (s) =>
+        String(s.tenant) === tenantId &&
+        (s.status === "active" || s.status === "trial" || s.is_active)
+    );
+    if (sub) {
+      setEditTenantPlan(String(sub.plan_name || sub.plan_code || sub.plan || ""));
+    }
   };
 
-  const saveCompany = async (e: React.FormEvent) => {
+  const saveCompany = async (e: FormEvent) => {
     e.preventDefault();
     if (!editingCompany?.id) return;
     try {
@@ -192,23 +259,241 @@ export default function PlatformPage() {
       await swal.success("Empresa actualizada");
       setEditingCompany(null);
       load();
-    } catch (err) { await swal.error("Error", getErrorMessage(err)); }
+    } catch (err) {
+      await swal.error("Error", getErrorMessage(err));
+    }
   };
 
-  useEffect(() => {
-    load();
-  }, []);
+  const createCompany = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!newCompany.tenant || !newCompany.legal_name.trim()) {
+      await swal.error("Datos", "Tenant y razón social son obligatorios.");
+      return;
+    }
+    try {
+      const code =
+        newCompany.code.trim() ||
+        newCompany.legal_name
+          .trim()
+          .toUpperCase()
+          .replace(/[^A-Z0-9]+/g, "")
+          .slice(0, 12) ||
+        "EMP";
+      await api.post("/platform/companies/", {
+        tenant: newCompany.tenant,
+        code,
+        legal_name: newCompany.legal_name.trim(),
+        trade_name: newCompany.trade_name.trim(),
+        tax_id: newCompany.tax_id.trim(),
+        phone: newCompany.phone.trim(),
+        email: newCompany.email.trim(),
+        address: newCompany.address.trim(),
+      });
+      await swal.success("Empresa creada (sucursal/almacén principal si el plan lo permite)");
+      setNewCompany({
+        tenant: "",
+        code: "",
+        legal_name: "",
+        trade_name: "",
+        tax_id: "",
+        phone: "",
+        email: "",
+        address: "",
+      });
+      load();
+    } catch (err) {
+      await swal.error("No se pudo crear", getErrorMessage(err));
+    }
+  };
 
-  const createTenant = async (e: React.FormEvent) => {
+  const openPlanFeatures = (p: Record<string, unknown>) => {
+    setEditingPlan(p);
+    const feats = (p.features as { key: string; value: string }[]) || [];
+    const draft: Record<string, string> = {};
+    FEATURE_HELP.forEach(({ key }) => {
+      const found = feats.find((f) => f.key === key);
+      draft[key] = found ? String(found.value) : "";
+    });
+    feats.forEach((f) => {
+      if (!(f.key in draft)) draft[f.key] = String(f.value);
+    });
+    setFeatureDraft(draft);
+  };
+
+  const savePlanFeatures = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!editingPlan?.id) return;
+    try {
+      const features = Object.entries(featureDraft)
+        .filter(([, v]) => v !== "")
+        .map(([key, value]) => ({ key, value }));
+      await api.put(`/platform/plans/${editingPlan.id}/features/`, features);
+      await swal.success("Features del plan actualizadas");
+      setEditingPlan(null);
+      load();
+    } catch (err) {
+      await swal.error("Error", getErrorMessage(err));
+    }
+  };
+
+  const assignPlan = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!assignForm.tenant || !assignForm.plan) {
+      await swal.error("Datos", "Seleccione tenant y plan.");
+      return;
+    }
+    try {
+      const { data: assigned } = await api.post("/platform/subscriptions/assign/", {
+        tenant: assignForm.tenant,
+        plan: assignForm.plan,
+      });
+      const msg =
+        (assigned && (assigned.message || assigned.plan_name)) ||
+        "Plan asignado al tenant";
+      await swal.success(
+        typeof msg === "string" && msg.includes("Plan")
+          ? msg
+          : `Plan «${assigned?.plan_name || assigned?.plan_code || ""}» asignado`
+      );
+      setAssignForm({ tenant: "", plan: "" });
+      load();
+    } catch (err) {
+      await swal.error("Error", getErrorMessage(err));
+    }
+  };
+
+
+  const loadImprenta = async (companyId: string) => {
+    if (!companyId) {
+      setImprentaSeries([]);
+      setImprentaCompanyLabel("");
+      return;
+    }
+    setImprentaLoading(true);
+    try {
+      const { data } = await api.get(`/platform/companies/${companyId}/digital-imprint/`);
+      setImprentaCompanyLabel(String(data.company_name || ""));
+      const st = data.settings || {};
+      setImprentaForm({
+        fiscal_enabled: Boolean(st.fiscal_enabled),
+        default_tax_rate: String(st.default_tax_rate ?? "16"),
+        imprenta_name: String(st.imprenta_name || ""),
+        imprenta_tax_id: String(st.imprenta_tax_id || ""),
+        imprenta_authorization: String(st.imprenta_authorization || ""),
+        control_assignment_date: String(st.control_assignment_date || "").slice(0, 10),
+      });
+      setImprentaSeries(
+        ((data.series as Record<string, unknown>[]) || []).map((s) => ({
+          id: String(s.id),
+          code: String(s.code || ""),
+          name: String(s.name || ""),
+          document_type: String(s.document_type || ""),
+          prefix: String(s.prefix || ""),
+          next_number: Number(s.next_number ?? 1),
+          padding: Number(s.padding ?? 8),
+          is_fiscal: Boolean(s.is_fiscal),
+          control_identifier: String(s.control_identifier || "00"),
+          control_number_from:
+            s.control_number_from == null ? null : Number(s.control_number_from),
+          control_number_to:
+            s.control_number_to == null ? null : Number(s.control_number_to),
+          control_number_next:
+            s.control_number_next == null ? null : Number(s.control_number_next),
+        }))
+      );
+    } catch (err) {
+      await swal.error("Error", getErrorMessage(err));
+    } finally {
+      setImprentaLoading(false);
+    }
+  };
+
+  const saveImprenta = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!imprentaCompanyId) {
+      await swal.error("Seleccione una empresa");
+      return;
+    }
+    try {
+      const { data } = await api.patch(
+        `/platform/companies/${imprentaCompanyId}/digital-imprint/`,
+        {
+          ...imprentaForm,
+          series: imprentaSeries.map((s) => ({
+            id: s.id,
+            prefix: s.prefix,
+            next_number: s.next_number,
+            padding: s.padding,
+            control_identifier: s.control_identifier,
+            control_number_from: s.control_number_from,
+            control_number_to: s.control_number_to,
+            control_number_next: s.control_number_next,
+          })),
+        }
+      );
+      if (data.series_errors?.length) {
+        await swal.error(
+          "Errores en series",
+          data.series_errors.map((x: { error: string }) => x.error).join("; ")
+        );
+      } else {
+        await swal.success("Imprenta digital y rangos de control guardados");
+      }
+      await loadImprenta(imprentaCompanyId);
+    } catch (err) {
+      await swal.error("Error", getErrorMessage(err));
+    }
+  };
+
+  const createAccount = async (e: FormEvent) => {
     e.preventDefault();
     if (!form.tenant_name || !form.company_name || !form.tax_id || !form.admin_email || !form.admin_password) {
-      await swal.error("Completa los campos obligatorios: razón social, RIF, email y contraseña");
+      await swal.error(
+        "Completa los campos obligatorios: razón social, RIF, email y contraseña"
+      );
       return;
     }
     try {
       await api.post("/platform/users/create-tenant-admin/", form);
-      await swal.success("Tenant y administrador creados");
-      setForm({ tenant_name: "", company_name: "", trade_name: "", tax_id: "", taxpayer_type: "ordinary", economic_activity: "", address: "", state: "", city: "", phone: "", company_email: "", admin_email: "", admin_password: "", admin_first_name: "", admin_last_name: "", plan_id: "" });
+      await swal.success("Cuenta creada correctamente");
+      setForm({
+        tenant_name: "",
+        company_name: "",
+        trade_name: "",
+        tax_id: "",
+        taxpayer_type: "ordinary",
+        economic_activity: "",
+        address: "",
+        state: "",
+        city: "",
+        phone: "",
+        company_email: "",
+        admin_email: "",
+        admin_password: "",
+        admin_first_name: "",
+        admin_last_name: "",
+        plan_id: "",
+      });
+      load();
+    } catch (err) {
+      await swal.error("Error", getErrorMessage(err));
+    }
+  };
+
+  const suspendCompany = async (c: Record<string, unknown>) => {
+    try {
+      await api.post(`/platform/companies/${c.id}/suspend/`);
+      await swal.success("Empresa suspendida");
+      load();
+    } catch (err) {
+      await swal.error("Error", getErrorMessage(err));
+    }
+  };
+
+  const activateCompany = async (c: Record<string, unknown>) => {
+    try {
+      await api.post(`/platform/companies/${c.id}/activate/`);
+      await swal.success("Empresa activada");
       load();
     } catch (err) {
       await swal.error("Error", getErrorMessage(err));
@@ -224,19 +509,31 @@ export default function PlatformPage() {
     );
   }
 
+  const tabs: { id: Tab; label: string }[] = [
+    { id: "dashboard", label: "Dashboard" },
+    { id: "companies", label: "Empresas" },
+    { id: "imprenta", label: "Imprenta digital" },
+    { id: "plans", label: "Planes" },
+    { id: "subscriptions", label: "Suscripciones" },
+    { id: "users", label: "Usuarios" },
+    { id: "create", label: "Crear cuenta" },
+  ];
+
   return (
     <div>
       <TopBar title="Panel de plataforma" adminMode />
       <div className="p-6 space-y-4">
-        <div className="flex gap-2 border-b">
-          {(["companies", "plans", "users", "create"] as const).map((t) => (
+        <div className="flex gap-2 border-b flex-wrap">
+          {tabs.map((t) => (
             <button
-              key={t}
+              key={t.id}
               type="button"
-              onClick={() => setTab(t)}
-              className={`px-4 py-2 text-sm font-bold ${tab === t ? "border-b-2 border-[#EF7522] text-[#EF7522]" : "text-gray-500"}`}
+              onClick={() => setTab(t.id)}
+              className={`px-4 py-2 text-sm font-bold ${
+                tab === t.id ? "border-b-2 border-[#EF7522] text-[#EF7522]" : "text-gray-500"
+              }`}
             >
-              {t === "companies" ? "Empresas" : t === "plans" ? "Planes" : t === "users" ? "Usuarios" : "Crear cuenta"}
+              {t.label}
             </button>
           ))}
         </div>
@@ -244,246 +541,755 @@ export default function PlatformPage() {
         {loading && <LoadingState message="Cargando…" />}
         {error && <ErrorState message={error} onRetry={load} />}
 
-                
+
+        {tab === "dashboard" && !loading && (
+          <PlatformDashboardTab
+            platformStats={platformStats}
+            statsDays={statsDays}
+            setStatsDays={setStatsDays}
+            loadStats={loadStats}
+          />
+        )}
+
+        {/* —— Empresas —— */}
         {tab === "companies" && !loading && (
-          <div className="space-y-3">
-            {companies.map((c) => (
-              <div key={String(c.id)} className="bg-white rounded-xl border border-gray-100 shadow-md hover:shadow-lg transition p-4">
-                <div className="flex items-start justify-between gap-4">
-                  <div className="flex-1">
-                    <div className="flex items-center gap-3">
-                      <h3 className="text-lg font-bold text-[#20272B]">{String(c.legal_name)}</h3>
-                      <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${
-                        c.is_active ? "bg-green-100 text-green-700" : "bg-amber-100 text-amber-700"
-                      }`}>
-                        {c.is_active ? "Activa" : "Suspendida"}
-                      </span>
-                    </div>
-                    <div className="mt-2 grid grid-cols-2 md:grid-cols-4 gap-2 text-sm text-gray-600">
-                      <div><span className="font-medium text-gray-400">RIF:</span> {String(c.tax_id || "—")}</div>
-                      <div><span className="font-medium text-gray-400">Tenant:</span> {String((c.tenant as any)?.name || c.tenant || "—")}</div>
-                      <div><span className="font-medium text-gray-400">Teléfono:</span> {String(c.phone || "—")}</div>
-                      <div><span className="font-medium text-gray-400">Email:</span> {String(c.email || "—")}</div>
-                    </div>
-                  </div>
-                  <div className="flex gap-2 shrink-0">
-                    {c.is_active ? (
-                      <button type="button" className="text-xs font-bold text-amber-600 hover:underline" onClick={() => suspendCompany(String(c.id))}>Suspender</button>
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-sm text-slate-600">
+                Gestione empresas por tenant. Los límites del plan aplican al crear.
+              </p>
+              <button
+                type="button"
+                className="sige-btn-primary"
+                onClick={() => {
+                  setEditingCompany(null);
+                  setShowCreateCompany((v) => !v);
+                }}
+              >
+                {showCreateCompany ? "Cerrar formulario" : "+ Nueva empresa"}
+              </button>
+            </div>
+
+            {showCreateCompany && (
+            <form onSubmit={createCompany} className="sige-card p-5 space-y-3 max-w-2xl border-2 border-sky-100">
+              <h3 className="font-bold text-[#20272B]">Nueva empresa en un tenant</h3>
+              <p className="text-xs text-slate-500">
+                Respeta el límite del plan (ej. Básico = 1 empresa). Crea sucursal y almacén principal si hay cupo.
+              </p>
+              <div className="grid sm:grid-cols-2 gap-3">
+                <label className="block sm:col-span-2">
+                  <span className="sige-label">Tenant *</span>
+                  <SearchableSelect
+                    options={tenantOptions}
+                    value={newCompany.tenant}
+                    onChange={(id) => setNewCompany({ ...newCompany, tenant: id })}
+                    placeholder="— Seleccione tenant —"
+                    searchPlaceholder="Buscar por nombre, slug o RIF…"
+                  />
+                </label>
+                <label className="block">
+                  <span className="sige-label">Código</span>
+                  <input
+                    className="sige-input"
+                    value={newCompany.code}
+                    onChange={(e) => setNewCompany({ ...newCompany, code: e.target.value })}
+                    placeholder="Auto si vacío"
+                  />
+                </label>
+                <label className="block">
+                  <span className="sige-label">Nombre comercial (cintillo)</span>
+                  <input
+                    className="sige-input"
+                    value={newCompany.trade_name}
+                    onChange={(e) => setNewCompany({ ...newCompany, trade_name: e.target.value })}
+                  />
+                </label>
+                <label className="block sm:col-span-2">
+                  <span className="sige-label">Razón social *</span>
+                  <input
+                    className="sige-input"
+                    value={newCompany.legal_name}
+                    onChange={(e) => setNewCompany({ ...newCompany, legal_name: e.target.value })}
+                    required
+                  />
+                </label>
+                <label className="block">
+                  <span className="sige-label">RIF</span>
+                  <input
+                    className="sige-input"
+                    value={newCompany.tax_id}
+                    onChange={(e) => setNewCompany({ ...newCompany, tax_id: e.target.value })}
+                  />
+                </label>
+                <label className="block">
+                  <span className="sige-label">Teléfono</span>
+                  <input
+                    className="sige-input"
+                    value={newCompany.phone}
+                    onChange={(e) => setNewCompany({ ...newCompany, phone: e.target.value })}
+                  />
+                </label>
+                <label className="block">
+                  <span className="sige-label">Email</span>
+                  <input
+                    className="sige-input"
+                    type="email"
+                    value={newCompany.email}
+                    onChange={(e) => setNewCompany({ ...newCompany, email: e.target.value })}
+                  />
+                </label>
+                <label className="block">
+                  <span className="sige-label">Dirección</span>
+                  <input
+                    className="sige-input"
+                    value={newCompany.address}
+                    onChange={(e) => setNewCompany({ ...newCompany, address: e.target.value })}
+                  />
+                </label>
+              </div>
+              <button type="submit" className="sige-btn-primary">
+                Crear empresa
+              </button>
+            </form>
+            )}
+
+            <EntityCardList
+              empty="Sin empresas"
+              items={companies.map((c) => ({
+                id: String(c.id),
+                title: String(c.trade_name || c.legal_name || c.code),
+                badge: (
+                  <StatusBadge tone={c.is_active === false ? "danger" : "success"}>
+                    {c.is_active === false ? "Suspendida" : "Activa"}
+                  </StatusBadge>
+                ),
+                fields: [
+                  { label: "Razón social", value: String(c.legal_name || "—") },
+                  { label: "RIF", value: String(c.tax_id || "—") },
+                  { label: "Tenant", value: String((c.tenant as { name?: string })?.name || c.tenant || "—") },
+                ],
+                actions: (
+                  <>
+                    <CardAction onClick={() => openEditCompany(c)}>Editar</CardAction>
+                    {c.is_active === false ? (
+                      <CardAction tone="success" onClick={() => activateCompany(c)}>
+                        Activar
+                      </CardAction>
                     ) : (
-                      <button type="button" className="text-xs font-bold text-green-600 hover:underline" onClick={() => activateCompany(String(c.id))}>Activar</button>
+                      <CardAction tone="danger" onClick={() => suspendCompany(c)}>
+                        Suspender
+                      </CardAction>
                     )}
-                    <button type="button" className="text-xs font-bold text-[#EF7522] hover:underline" onClick={() => openEditCompany(c)}>Editar</button>
-                    <button type="button" className="text-xs font-bold text-red-600 hover:underline" onClick={() => deleteCompany(String(c.id))}>Eliminar</button>
+                  </>
+                ),
+              }))}
+            />
+
+            {editingCompany && (
+              <form onSubmit={saveCompany} className="sige-card p-5 space-y-3 max-w-xl border-2 border-orange-200">
+                <h3 className="font-bold">Editar empresa</h3>
+                <p className="text-xs text-slate-500">
+                  <strong>Nombre comercial</strong> → cintillo/POS. <strong>Razón social + RIF</strong> → facturas PDF.
+                  Complete el bloque fiscal abajo para Profesional+.
+                </p>
+                <div>
+                  <label className="sige-label">Nombre comercial</label>
+                  <input
+                    className="sige-input"
+                    value={companyForm.trade_name}
+                    onChange={(e) => setCompanyForm({ ...companyForm, trade_name: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <label className="sige-label">Razón social</label>
+                  <input
+                    className="sige-input"
+                    value={companyForm.legal_name}
+                    onChange={(e) => setCompanyForm({ ...companyForm, legal_name: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <label className="sige-label">RIF</label>
+                  <input
+                    className="sige-input"
+                    value={companyForm.tax_id}
+                    onChange={(e) => setCompanyForm({ ...companyForm, tax_id: e.target.value })}
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="sige-label">Teléfono</label>
+                    <input
+                      className="sige-input"
+                      value={companyForm.phone}
+                      onChange={(e) => setCompanyForm({ ...companyForm, phone: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label className="sige-label">Email</label>
+                    <input
+                      type="email"
+                      className="sige-input"
+                      value={companyForm.email}
+                      onChange={(e) => setCompanyForm({ ...companyForm, email: e.target.value })}
+                    />
                   </div>
                 </div>
-              </div>
-            ))}
-            {companies.length === 0 && (
-              <div className="bg-white rounded-xl border border-gray-100 p-10 text-center text-gray-400">
-                No hay empresas registradas
-              </div>
+                <div>
+                  <label className="sige-label">Dirección</label>
+                  <input
+                    className="sige-input"
+                    value={companyForm.address}
+                    onChange={(e) => setCompanyForm({ ...companyForm, address: e.target.value })}
+                  />
+                </div>
+                <div className="border-t pt-4 space-y-3">
+                  <div>
+                    <p className="text-sm font-bold text-[#20272B]">Facturación fiscal</p>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Para planes <strong>Profesional</strong> o superior: active la facturación y cargue
+                      datos de imprenta / autorización digital.
+                      {editTenantPlan ? (
+                        <span className="block mt-1 text-sky-700">Plan del tenant: {editTenantPlan}</span>
+                      ) : null}
+                    </p>
+                  </div>
+                  <label className="flex items-center gap-2 text-sm font-semibold">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(companyForm.fiscal_enabled)}
+                      onChange={(e) =>
+                        setCompanyForm({ ...companyForm, fiscal_enabled: e.target.checked })
+                      }
+                    />
+                    Facturación fiscal activa en esta empresa
+                  </label>
+                  <label className="block max-w-[140px]">
+                    <span className="sige-label">IVA por defecto (%)</span>
+                    <input
+                      className="sige-input"
+                      value={companyForm.default_tax_rate}
+                      onChange={(e) =>
+                        setCompanyForm({ ...companyForm, default_tax_rate: e.target.value })
+                      }
+                    />
+                  </label>
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
+                    <p className="text-xs font-semibold text-slate-600">
+                      Imprenta / emisión digital (SENIAT)
+                    </p>
+                    <input
+                      className="sige-input"
+                      placeholder="Razón social imprenta digital"
+                      value={companyForm.imprenta_name}
+                      onChange={(e) => setCompanyForm({ ...companyForm, imprenta_name: e.target.value })}
+                    />
+                    <input
+                      className="sige-input"
+                      placeholder="RIF imprenta"
+                      value={companyForm.imprenta_tax_id}
+                      onChange={(e) => setCompanyForm({ ...companyForm, imprenta_tax_id: e.target.value })}
+                    />
+                    <input
+                      className="sige-input"
+                      placeholder="Autorización (SNAT / providencia)"
+                      value={companyForm.imprenta_authorization}
+                      onChange={(e) =>
+                        setCompanyForm({ ...companyForm, imprenta_authorization: e.target.value })
+                      }
+                    />
+                    <label className="block">
+                      <span className="sige-label">Fecha asignación de control</span>
+                      <input
+                        type="date"
+                        className="sige-input"
+                        value={companyForm.control_assignment_date}
+                        onChange={(e) =>
+                          setCompanyForm({ ...companyForm, control_assignment_date: e.target.value })
+                        }
+                      />
+                    </label>
+                  </div>
+                </div>
+                <div className="flex gap-2">
+                  <button type="submit" className="sige-btn-primary">
+                    Guardar
+                  </button>
+                  <button type="button" className="sige-btn-ghost" onClick={() => setEditingCompany(null)}>
+                    Cancelar
+                  </button>
+                </div>
+              </form>
             )}
           </div>
         )}
 
-{tab === "plans" && !loading && (
-          <DataTable
-            columns={[
-              { key: "code", label: "Código" },
-              { key: "name", label: "Nombre" },
-              { key: "price_monthly", label: "Precio mensual" },
-              { key: "currency", label: "Moneda" },
-            ]}
-            rows={plans}
-          />
+        {/* —— Planes —— */}
+        {tab === "plans" && !loading && (
+          <div className="space-y-4">
+            <EntityCardList
+              empty="Sin planes"
+              items={plans.map((p) => {
+                const feats = (p.features as { key: string; value: string }[]) || [];
+                const fiscal = feats.find((f) => f.key === "feature_fiscal_invoicing")?.value;
+                const digital = feats.find((f) => f.key === "feature_digital_emission")?.value;
+                return {
+                  id: String(p.id),
+                  title: String(p.name || p.code),
+                  badge: (
+                    <StatusBadge tone={p.is_active === false ? "danger" : "success"}>
+                      {String(p.code)}
+                    </StatusBadge>
+                  ),
+                  fields: [
+                    { label: "Mensual", value: `$${p.price_monthly ?? "—"}` },
+                    { label: "Fiscal", value: String(fiscal ?? "—") },
+                    { label: "Digital", value: String(digital ?? "—") },
+                    { label: "Features", value: String(feats.length) },
+                  ],
+                  actions: (
+                    <CardAction onClick={() => openPlanFeatures(p)}>Editar features</CardAction>
+                  ),
+                };
+              })}
+            />
+            {editingPlan && (
+              <form onSubmit={savePlanFeatures} className="sige-card p-5 space-y-3 max-w-2xl border-2 border-sky-200">
+                <h3 className="font-bold">
+                  Features — {String(editingPlan.name)} ({String(editingPlan.code)})
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Básico: fiscal=false, digital=false, máximos en 1. Profesional: fiscal y digital true.
+                </p>
+                <div className="grid sm:grid-cols-2 gap-3">
+                  {FEATURE_HELP.map(({ key, label }) => (
+                    <label key={key} className="block">
+                      <span className="sige-label">{label}</span>
+                      <input
+                        className="sige-input font-mono text-sm"
+                        value={featureDraft[key] ?? ""}
+                        onChange={(e) =>
+                          setFeatureDraft({ ...featureDraft, [key]: e.target.value })
+                        }
+                        placeholder={key.startsWith("feature_") ? "true / false" : "número"}
+                      />
+                    </label>
+                  ))}
+                </div>
+                <div className="flex gap-2">
+                  <button type="submit" className="sige-btn-primary">
+                    Guardar features
+                  </button>
+                  <button type="button" className="sige-btn-ghost" onClick={() => setEditingPlan(null)}>
+                    Cancelar
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
         )}
 
-        
-        {tab === "users" && !loading && (
-          <DataTable
-            columns={[
-              { key: "email", label: "Email" },
-              { key: "name", label: "Nombre" },
-              { key: "active", label: "Estado" },
-              { key: "admin", label: "Admin" },
-              { key: "actions", label: "Acciones" },
-            ]}
-            rows={users.map((u) => ({
-              email: u.email,
-              name: [u.first_name, u.last_name].filter(Boolean).join(" ") || "—",
-              active: u.is_active ? "Activo" : "Suspendido",
-              admin: u.is_platform_admin ? "Sí" : "No",
-              actions: (
-                <div className="flex gap-2 text-xs">
-                  {u.is_active ? (
-                    <button type="button" className="font-bold text-amber-600" onClick={() => suspendUser(String(u.id))}>Suspender</button>
-                  ) : (
-                    <button type="button" className="font-bold text-green-600" onClick={() => activateUser(String(u.id))}>Activar</button>
-                  )}
-                  <button type="button" className="font-bold text-[#EF7522]" onClick={() => openEditUser(u)}>Editar</button>
-                  <button type="button" className="font-bold text-red-600" onClick={() => deleteUser(String(u.id))}>Eliminar</button>
+        {/* —— Suscripciones —— */}
+        {tab === "subscriptions" && !loading && (
+          <div className="space-y-4">
+            <form onSubmit={assignPlan} className="sige-card p-5 space-y-3 max-w-lg">
+              <h3 className="font-bold">Asignar / cambiar plan</h3>
+              <p className="text-xs text-slate-500">
+                Cancela la suscripción activa previa del tenant y crea una nueva activa.
+              </p>
+              <label className="block">
+                <span className="sige-label">Tenant</span>
+                <SearchableSelect
+                  options={tenantOptions}
+                  value={assignForm.tenant}
+                  onChange={(id) => setAssignForm({ ...assignForm, tenant: id })}
+                  placeholder="— Seleccione tenant —"
+                  searchPlaceholder="Buscar por nombre, slug o RIF…"
+                />
+              </label>
+              <label className="block">
+                <span className="sige-label">Plan</span>
+                <SearchableSelect
+                  options={planOptions}
+                  value={assignForm.plan}
+                  onChange={(id) => setAssignForm({ ...assignForm, plan: id })}
+                  placeholder="— Seleccione plan —"
+                  searchPlaceholder="Buscar plan…"
+                />
+              </label>
+              <button type="submit" className="sige-btn-primary">
+                Asignar plan
+              </button>
+            </form>
+            <EntityCardList
+              empty="Sin suscripciones"
+              items={subscriptions.map((s) => ({
+                id: String(s.id),
+                title: `${String(s.tenant_name || s.tenant)} → ${String(s.plan_name || s.plan_code || "plan")}`,
+                badge: (
+                  <StatusBadge tone={s.status === "active" ? "success" : "neutral"}>
+                    {String(s.status)}
+                  </StatusBadge>
+                ),
+                fields: [
+                  { label: "Ciclo", value: String(s.billing_cycle || "—") },
+                  { label: "Inicio", value: String(s.starts_at || "—").slice(0, 10) },
+                ],
+                actions: null,
+              }))}
+            />
+          </div>
+        )}
+
+
+        {/* —— Imprenta digital —— */}
+        {tab === "imprenta" && !loading && (
+          <div className="space-y-4 max-w-4xl">
+            <div className="sige-card p-5 space-y-3">
+              <h3 className="font-bold text-[#20272B]">Imprenta digital y números de control</h3>
+              <p className="text-xs text-slate-500">
+                Configure la imprenta autorizada (SENIAT) y los rangos de número de control por serie
+                documental. Aplicable a empresas con plan Profesional o superior.
+              </p>
+              <label className="block max-w-md">
+                <span className="sige-label">Empresa</span>
+                <SearchableSelect
+                  options={companyOptions}
+                  value={imprentaCompanyId}
+                  onChange={(id) => {
+                    setImprentaCompanyId(id);
+                    void loadImprenta(id);
+                  }}
+                  placeholder="— Seleccione empresa —"
+                  searchPlaceholder="Buscar por nombre o RIF…"
+                />
+              </label>
+              {imprentaCompanyLabel && (
+                <p className="text-sm font-semibold text-sky-800">
+                  Editando: {imprentaCompanyLabel}
+                </p>
+              )}
+            </div>
+
+            {imprentaLoading && <LoadingState message="Cargando configuración…" />}
+
+            {imprentaCompanyId && !imprentaLoading && (
+              <form onSubmit={saveImprenta} className="space-y-4">
+                <div className="sige-card p-5 space-y-3">
+                  <h4 className="font-bold text-sm">Datos de la imprenta digital</h4>
+                  <label className="flex items-center gap-2 text-sm font-semibold">
+                    <input
+                      type="checkbox"
+                      checked={imprentaForm.fiscal_enabled}
+                      onChange={(e) =>
+                        setImprentaForm({ ...imprentaForm, fiscal_enabled: e.target.checked })
+                      }
+                    />
+                    Facturación fiscal activa
+                  </label>
+                  <div className="grid sm:grid-cols-2 gap-3">
+                    <label className="block sm:col-span-2">
+                      <span className="sige-label">Razón social imprenta</span>
+                      <input
+                        className="sige-input"
+                        value={imprentaForm.imprenta_name}
+                        onChange={(e) =>
+                          setImprentaForm({ ...imprentaForm, imprenta_name: e.target.value })
+                        }
+                        placeholder="Imprenta autorizada"
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="sige-label">RIF imprenta</span>
+                      <input
+                        className="sige-input"
+                        value={imprentaForm.imprenta_tax_id}
+                        onChange={(e) =>
+                          setImprentaForm({ ...imprentaForm, imprenta_tax_id: e.target.value })
+                        }
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="sige-label">IVA por defecto (%)</span>
+                      <input
+                        className="sige-input"
+                        value={imprentaForm.default_tax_rate}
+                        onChange={(e) =>
+                          setImprentaForm({ ...imprentaForm, default_tax_rate: e.target.value })
+                        }
+                      />
+                    </label>
+                    <label className="block sm:col-span-2">
+                      <span className="sige-label">Autorización / Providencia</span>
+                      <input
+                        className="sige-input"
+                        value={imprentaForm.imprenta_authorization}
+                        onChange={(e) =>
+                          setImprentaForm({
+                            ...imprentaForm,
+                            imprenta_authorization: e.target.value,
+                          })
+                        }
+                        placeholder="SNAT/… o nomenclatura SENIAT"
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="sige-label">Fecha asignación de control</span>
+                      <input
+                        type="date"
+                        className="sige-input"
+                        value={imprentaForm.control_assignment_date}
+                        onChange={(e) =>
+                          setImprentaForm({
+                            ...imprentaForm,
+                            control_assignment_date: e.target.value,
+                          })
+                        }
+                      />
+                    </label>
+                  </div>
                 </div>
+
+                <div className="sige-card p-5 space-y-3">
+                  <h4 className="font-bold text-sm">Series y rangos de número de control</h4>
+                  <p className="text-xs text-slate-500">
+                    Defina el rango autorizado (desde / hasta), el siguiente control a usar y el
+                    identificador de 2 dígitos. El siguiente número de documento es independiente del control.
+                  </p>
+                  {imprentaSeries.length === 0 ? (
+                    <p className="text-sm text-amber-700">
+                      Esta empresa aún no tiene series documentales. Cree series en Fiscal o ejecute
+                      seed_demo / ensure_company_series.
+                    </p>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-sm border-collapse">
+                        <thead>
+                          <tr className="text-left text-xs text-slate-500 border-b">
+                            <th className="py-2 pr-2">Serie</th>
+                            <th className="py-2 pr-2">Prefijo</th>
+                            <th className="py-2 pr-2">Sig. doc</th>
+                            <th className="py-2 pr-2">ID ctrl</th>
+                            <th className="py-2 pr-2">Control desde</th>
+                            <th className="py-2 pr-2">Control hasta</th>
+                            <th className="py-2 pr-2">Sig. control</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {imprentaSeries.map((s, idx) => (
+                            <tr key={s.id} className="border-b border-slate-100 align-top">
+                              <td className="py-2 pr-2">
+                                <div className="font-semibold">{s.code}</div>
+                                <div className="text-[11px] text-slate-500">
+                                  {s.name} · {s.document_type}
+                                  {s.is_fiscal ? " · fiscal" : " · no fiscal"}
+                                </div>
+                              </td>
+                              <td className="py-2 pr-2">
+                                <input
+                                  className="sige-input w-20"
+                                  value={s.prefix}
+                                  onChange={(e) => {
+                                    const next = [...imprentaSeries];
+                                    next[idx] = { ...s, prefix: e.target.value };
+                                    setImprentaSeries(next);
+                                  }}
+                                />
+                              </td>
+                              <td className="py-2 pr-2">
+                                <input
+                                  type="number"
+                                  min={1}
+                                  className="sige-input w-24"
+                                  value={s.next_number}
+                                  onChange={(e) => {
+                                    const next = [...imprentaSeries];
+                                    next[idx] = {
+                                      ...s,
+                                      next_number: Number(e.target.value) || 1,
+                                    };
+                                    setImprentaSeries(next);
+                                  }}
+                                />
+                              </td>
+                              <td className="py-2 pr-2">
+                                <input
+                                  className="sige-input w-14"
+                                  maxLength={2}
+                                  value={s.control_identifier}
+                                  onChange={(e) => {
+                                    const next = [...imprentaSeries];
+                                    next[idx] = {
+                                      ...s,
+                                      control_identifier: e.target.value.slice(0, 2),
+                                    };
+                                    setImprentaSeries(next);
+                                  }}
+                                />
+                              </td>
+                              <td className="py-2 pr-2">
+                                <input
+                                  type="number"
+                                  className="sige-input w-28"
+                                  value={s.control_number_from ?? ""}
+                                  onChange={(e) => {
+                                    const next = [...imprentaSeries];
+                                    const v = e.target.value;
+                                    next[idx] = {
+                                      ...s,
+                                      control_number_from: v === "" ? null : Number(v),
+                                    };
+                                    setImprentaSeries(next);
+                                  }}
+                                />
+                              </td>
+                              <td className="py-2 pr-2">
+                                <input
+                                  type="number"
+                                  className="sige-input w-28"
+                                  value={s.control_number_to ?? ""}
+                                  onChange={(e) => {
+                                    const next = [...imprentaSeries];
+                                    const v = e.target.value;
+                                    next[idx] = {
+                                      ...s,
+                                      control_number_to: v === "" ? null : Number(v),
+                                    };
+                                    setImprentaSeries(next);
+                                  }}
+                                />
+                              </td>
+                              <td className="py-2 pr-2">
+                                <input
+                                  type="number"
+                                  className="sige-input w-28"
+                                  value={s.control_number_next ?? ""}
+                                  onChange={(e) => {
+                                    const next = [...imprentaSeries];
+                                    const v = e.target.value;
+                                    next[idx] = {
+                                      ...s,
+                                      control_number_next: v === "" ? null : Number(v),
+                                    };
+                                    setImprentaSeries(next);
+                                  }}
+                                />
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+
+                <button type="submit" className="sige-btn-primary">
+                  Guardar imprenta y rangos
+                </button>
+              </form>
+            )}
+          </div>
+        )}
+
+        {/* —— Users —— */}
+        {tab === "users" && !loading && (
+          <EntityCardList
+            empty="Sin usuarios"
+            items={users.map((u) => ({
+              id: String(u.id),
+              title: String(u.email || u.full_name || u.id),
+              badge: (
+                <StatusBadge tone={u.is_platform_admin ? "success" : "neutral"}>
+                  {u.is_platform_admin ? "Platform" : "Usuario"}
+                </StatusBadge>
               ),
+              fields: [
+                { label: "Nombre", value: String(u.full_name || "—") },
+                { label: "Activo", value: u.is_active === false ? "No" : "Sí" },
+              ],
+              actions: null,
             }))}
           />
         )}
 
-{tab === "create" && (
-          <form onSubmit={createTenant} className="sige-card p-5 space-y-3 max-w-lg">
-            <h3 className="font-bold">Nueva cuenta</h3>
+        {/* —— Create account —— */}
+        {tab === "create" && (
+          <form onSubmit={createAccount} className="sige-card p-5 space-y-3 max-w-lg">
+            <h3 className="font-bold">Crear cuenta (tenant + empresa + admin)</h3>
             <div>
-              <label className="sige-label">Nombre del tenant *</label>
-              <input className="sige-input" value={form.tenant_name} onChange={(e) => setForm({ ...form, tenant_name: e.target.value })} required />
+              <label className="sige-label">Nombre tenant *</label>
+              <input
+                className="sige-input"
+                value={form.tenant_name}
+                onChange={(e) => setForm({ ...form, tenant_name: e.target.value })}
+                required
+              />
             </div>
             <div>
-              <label className="sige-label">Razón social *</label>
-              <input className="sige-input" value={form.company_name} onChange={(e) => setForm({ ...form, company_name: e.target.value })} required />
+              <label className="sige-label">Razón social empresa *</label>
+              <input
+                className="sige-input"
+                value={form.company_name}
+                onChange={(e) => setForm({ ...form, company_name: e.target.value })}
+                required
+              />
             </div>
             <div>
               <label className="sige-label">Nombre comercial</label>
-              <input className="sige-input" value={form.trade_name} onChange={(e) => setForm({ ...form, trade_name: e.target.value })} />
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="sige-label">RIF *</label>
-                <input className="sige-input" value={form.tax_id} onChange={(e) => setForm({ ...form, tax_id: e.target.value })} required placeholder="J-12345678-9" />
-              </div>
-              <div>
-                <label className="sige-label">Tipo de contribuyente</label>
-                <select className="sige-input" value={form.taxpayer_type} onChange={(e) => setForm({ ...form, taxpayer_type: e.target.value })}>
-                  <option value="ordinary">Ordinario</option>
-                  <option value="special">Especial</option>
-                  <option value="formal">Formal</option>
-                </select>
-              </div>
+              <input
+                className="sige-input"
+                value={form.trade_name}
+                onChange={(e) => setForm({ ...form, trade_name: e.target.value })}
+              />
             </div>
             <div>
-              <label className="sige-label">Actividad económica</label>
-              <input className="sige-input" value={form.economic_activity} onChange={(e) => setForm({ ...form, economic_activity: e.target.value })} />
+              <label className="sige-label">RIF *</label>
+              <input
+                className="sige-input"
+                value={form.tax_id}
+                onChange={(e) => setForm({ ...form, tax_id: e.target.value })}
+                required
+              />
             </div>
             <div>
-              <label className="sige-label">Dirección fiscal</label>
-              <input className="sige-input" value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} />
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="sige-label">Estado</label>
-                <input className="sige-input" value={form.state} onChange={(e) => setForm({ ...form, state: e.target.value })} />
-              </div>
-              <div>
-                <label className="sige-label">Ciudad</label>
-                <input className="sige-input" value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} />
-              </div>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="sige-label">Teléfono</label>
-                <input className="sige-input" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
-              </div>
-              <div>
-                <label className="sige-label">Correo empresa</label>
-                <input type="email" className="sige-input" value={form.company_email} onChange={(e) => setForm({ ...form, company_email: e.target.value })} />
-              </div>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="sige-label">Nombre admin</label>
-                <input className="sige-input" value={form.admin_first_name} onChange={(e) => setForm({ ...form, admin_first_name: e.target.value })} />
-              </div>
-              <div>
-                <label className="sige-label">Apellido admin</label>
-                <input className="sige-input" value={form.admin_last_name} onChange={(e) => setForm({ ...form, admin_last_name: e.target.value })} />
-              </div>
+              <label className="sige-label">Plan inicial</label>
+              <SearchableSelect
+                options={[
+                  { value: "", label: "Sin plan (límites seguros)", searchText: "sin plan" },
+                  ...planOptions,
+                ]}
+                value={form.plan_id}
+                onChange={(id) => setForm({ ...form, plan_id: id })}
+                placeholder="Sin plan (límites seguros)"
+                searchPlaceholder="Buscar plan…"
+              />
             </div>
             <div>
               <label className="sige-label">Email admin *</label>
-              <input type="email" className="sige-input" value={form.admin_email} onChange={(e) => setForm({ ...form, admin_email: e.target.value })} required />
+              <input
+                type="email"
+                className="sige-input"
+                value={form.admin_email}
+                onChange={(e) => setForm({ ...form, admin_email: e.target.value })}
+                required
+              />
             </div>
             <div>
-              <label className="sige-label">Contraseña *</label>
-              <input type="password" className="sige-input" value={form.admin_password} onChange={(e) => setForm({ ...form, admin_password: e.target.value })} required />
+              <label className="sige-label">Contraseña admin *</label>
+              <input
+                type="password"
+                className="sige-input"
+                value={form.admin_password}
+                onChange={(e) => setForm({ ...form, admin_password: e.target.value })}
+                required
+              />
             </div>
-            <div>
-              <label className="sige-label">Plan</label>
-              <select className="sige-input" value={form.plan_id} onChange={(e) => setForm({ ...form, plan_id: e.target.value })}>
-                <option value="">Sin plan</option>
-                {plans.map((p) => (
-                  <option key={String(p.id)} value={String(p.id)}>{String(p.name)}</option>
-                ))}
-              </select>
-            </div>
-            <button type="submit" className="sige-btn-primary">Crear cuenta</button>
+            <button type="submit" className="sige-btn-primary">
+              Crear cuenta
+            </button>
           </form>
         )}
-      
-        {editingUser && (
-          <form onSubmit={saveUser} className="sige-card p-5 space-y-3 max-w-lg mt-4">
-            <h3 className="font-bold">Editar usuario</h3>
-            <div>
-              <label className="sige-label">Email</label>
-              <input className="sige-input" value={userForm.email} onChange={(e) => setUserForm({ ...userForm, email: e.target.value })} required />
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="sige-label">Nombre</label>
-                <input className="sige-input" value={userForm.first_name} onChange={(e) => setUserForm({ ...userForm, first_name: e.target.value })} />
-              </div>
-              <div>
-                <label className="sige-label">Apellido</label>
-                <input className="sige-input" value={userForm.last_name} onChange={(e) => setUserForm({ ...userForm, last_name: e.target.value })} />
-              </div>
-            </div>
-            <div>
-              <label className="sige-label">Nueva contraseña (dejar vacío para no cambiar)</label>
-              <input type="password" className="sige-input" value={userForm.password} onChange={(e) => setUserForm({ ...userForm, password: e.target.value })} placeholder="••••••••" />
-            </div>
-            <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" checked={userForm.is_active} onChange={(e) => setUserForm({ ...userForm, is_active: e.target.checked })} />
-              Activo
-            </label>
-            <div className="flex gap-2">
-              <button type="submit" className="sige-btn-primary">Guardar</button>
-              <button type="button" className="sige-btn-ghost" onClick={() => setEditingUser(null)}>Cancelar</button>
-            </div>
-          </form>
-        )}
-
-        {editingCompany && (
-          <form onSubmit={saveCompany} className="sige-card p-5 space-y-3 max-w-lg mt-4">
-            <h3 className="font-bold">Editar empresa</h3>
-            <div>
-              <label className="sige-label">Razón social</label>
-              <input className="sige-input" value={companyForm.legal_name} onChange={(e) => setCompanyForm({ ...companyForm, legal_name: e.target.value })} required />
-            </div>
-            <div>
-              <label className="sige-label">Nombre comercial</label>
-              <input className="sige-input" value={companyForm.trade_name} onChange={(e) => setCompanyForm({ ...companyForm, trade_name: e.target.value })} />
-            </div>
-            <div>
-              <label className="sige-label">RIF</label>
-              <input className="sige-input" value={companyForm.tax_id} onChange={(e) => setCompanyForm({ ...companyForm, tax_id: e.target.value })} />
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="sige-label">Teléfono</label>
-                <input className="sige-input" value={companyForm.phone} onChange={(e) => setCompanyForm({ ...companyForm, phone: e.target.value })} />
-              </div>
-              <div>
-                <label className="sige-label">Email</label>
-                <input type="email" className="sige-input" value={companyForm.email} onChange={(e) => setCompanyForm({ ...companyForm, email: e.target.value })} />
-              </div>
-            </div>
-            <div>
-              <label className="sige-label">Dirección</label>
-              <input className="sige-input" value={companyForm.address} onChange={(e) => setCompanyForm({ ...companyForm, address: e.target.value })} />
-            </div>
-            <div className="flex gap-2">
-              <button type="submit" className="sige-btn-primary">Guardar</button>
-              <button type="button" className="sige-btn-ghost" onClick={() => setEditingCompany(null)}>Cancelar</button>
-            </div>
-          </form>
-        )}
-</div>
+      </div>
     </div>
   );
 }

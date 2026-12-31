@@ -35,9 +35,12 @@ import {
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
+import { usePlanFlags } from "@/hooks/usePlanFlags";
+import type { PlanFlagKey } from "@/lib/routePlanFlags";
+import { navItemVisible } from "@/lib/routePlanFlags";
 import clsx from "clsx";
 
-type NavItem = { href: string; label: string; icon: LucideIcon; permission?: string | string[] };
+type NavItem = { href: string; label: string; icon: LucideIcon; permission?: string | string[]; planFlag?: PlanFlagKey };
 type NavGroup = { id: string; label: string; items: NavItem[] };
 
 const navGroups: NavGroup[] = [
@@ -49,7 +52,9 @@ const navGroups: NavGroup[] = [
       { href: "/sales", label: "Historial ventas", icon: Receipt },
       { href: "/sales/returns", label: "Devoluciones", icon: RotateCcw },
       { href: "/customers", label: "Clientes", icon: Users },
-      { href: "/catalog/products", label: "Catálogo", icon: Package },
+      { href: "/catalog/products", label: "Productos", icon: Package, permission: "catalog.manage" },
+      { href: "/catalog/categories", label: "Categorías", icon: Package, permission: "catalog.manage" },
+      { href: "/catalog/units", label: "Unidades", icon: Package, permission: "catalog.manage" },
     ],
   },
   {
@@ -57,6 +62,7 @@ const navGroups: NavGroup[] = [
     label: "Compras e inventario",
     items: [
       { href: "/purchasing", label: "Órdenes de compra", icon: Truck, permission: "purchasing.view" },
+      { href: "/purchasing/invoices", label: "Facturas de compra", icon: FileText, permission: "purchasing.view" },
       { href: "/suppliers", label: "Proveedores", icon: Building2 },
       { href: "/inventory", label: "Existencias", icon: Warehouse },
       { href: "/inventory/transfers", label: "Transferencias", icon: ArrowLeftRight },
@@ -68,11 +74,14 @@ const navGroups: NavGroup[] = [
     id: "finance",
     label: "Finanzas",
     items: [
-      { href: "/cash", label: "Caja", icon: Wallet },
+      { href: "/cash", label: "Caja / sesiones", icon: Wallet },
+      { href: "/cash/registers", label: "Cajas (config)", icon: Wallet },
       { href: "/receivables", label: "Cuentas por cobrar", icon: Wallet },
       { href: "/purchasing/payables", label: "Cuentas por pagar", icon: Wallet },
+      { href: "/expenses/categories", label: "Cat. de gastos", icon: Wallet, permission: "expenses.view" },
       { href: "/expenses", label: "Gastos", icon: Receipt },
       { href: "/treasury", label: "Tesorería", icon: Landmark, permission: "treasury.view" },
+      { href: "/treasury/accounts", label: "Cuentas tesorería", icon: Landmark, permission: "treasury.view" },
       { href: "/commissions", label: "Comisiones", icon: Percent, permission: "commissions.view" },
     ],
   },
@@ -81,7 +90,7 @@ const navGroups: NavGroup[] = [
     label: "Fiscal y control",
     items: [
       { href: "/fiscal", label: "Documentos fiscales", icon: FileText },
-      { href: "/fiscal/series", label: "Series", icon: FileText },
+      { href: "/fiscal/series", label: "Series", icon: FileText, planFlag: "fiscal_invoicing" },
       { href: "/fiscal/taxes", label: "Impuestos", icon: FileText },
     ],
   },
@@ -90,17 +99,17 @@ const navGroups: NavGroup[] = [
     label: "Análisis",
     items: [
       { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
-      { href: "/reports", label: "Reportes", icon: BarChart3, permission: "reports.view" },
+      { href: "/reports", label: "Reportes", icon: BarChart3, permission: "reports.view", planFlag: "advanced_reports" },
     ],
   },
   {
     id: "specialized",
     label: "Especializados",
     items: [
-      { href: "/production", label: "Producción", icon: Factory, permission: "production.view" },
+      { href: "/production", label: "Producción", icon: Factory, permission: "production.view", planFlag: "production" },
       { href: "/marketing", label: "Marketing", icon: Megaphone, permission: "marketing.view" },
       { href: "/imports", label: "Importaciones", icon: Upload, permission: "imports.manage" },
-      { href: "/integrations", label: "Integraciones", icon: Plug, permission: "integrations.manage" },
+      { href: "/integrations", label: "Integraciones", icon: Plug, permission: "integrations.manage", planFlag: "api" },
       { href: "/notifications", label: "Notificaciones", icon: Bell },
       { href: "/audit", label: "Auditoría", icon: ScrollText, permission: "audit.view" },
     ],
@@ -110,6 +119,8 @@ const navGroups: NavGroup[] = [
     label: "Administración",
     items: [
       { href: "/settings/company", label: "Empresa", icon: Settings },
+      { href: "/settings/branches", label: "Sucursales", icon: Building2, permission: "settings.manage" },
+      { href: "/settings/payment-methods", label: "Métodos de pago", icon: Wallet, permission: "settings.manage" },
       { href: "/settings/roles", label: "Roles y permisos", icon: Shield, permission: "permissions.manage" },
       { href: "/settings/users", label: "Usuarios / membresías", icon: Users, permission: "permissions.manage" },
     ],
@@ -138,6 +149,9 @@ function isActive(pathname: string, href: string) {
         !pathname.startsWith("/fiscal/taxes"))
     );
   }
+  if (href === "/purchasing/invoices") {
+    return pathname.startsWith("/purchasing/invoices");
+  }
   if (href === "/purchasing") {
     return (
       pathname === "/purchasing" ||
@@ -151,6 +165,8 @@ function isActive(pathname: string, href: string) {
 export function Sidebar() {
   const pathname = usePathname();
   const { logout, user, hasPermission } = useAuth();
+  const { flags: planFlags } = usePlanFlags();
+  const isPlatform = Boolean(user?.is_platform_admin || user?.is_superuser);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>(() => {
     const initial: Record<string, boolean> = {};
     navGroups.forEach((g) => { initial[g.id] = true; });
@@ -232,7 +248,13 @@ export function Sidebar() {
             {!collapsed[group.id] && (
             <div className="space-y-0.5">
               {group.items
-                .filter((item) => !item.permission || hasPermission(item.permission))
+                .filter((item) => {
+                  if (item.permission && !hasPermission(item.permission)) return false;
+                  if (isPlatform) return true;
+                  if (item.planFlag && !planFlags[item.planFlag]) return false;
+                  if (!navItemVisible(item.href, planFlags, item.planFlag)) return false;
+                  return true;
+                })
                 .map((item) => {
                 const active = isActive(pathname, item.href);
                 const Icon = item.icon;
@@ -243,7 +265,7 @@ export function Sidebar() {
                     className={clsx(
                       "flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] font-medium transition",
                       active
-                        ? "bg-[#EF7522] text-white shadow-sm shadow-orange-900/20"
+                        ? "bg-[#EF7522] text-white shadow-md shadow-orange-900/30 ring-1 ring-white/10"
                         : "text-white/65 hover:bg-white/10 hover:text-white"
                     )}
                   >

@@ -59,7 +59,7 @@ class FiscalDocumentSerializer(serializers.ModelSerializer):
         read_only_fields = (
             "id", "number", "control_number", "status", "issued_at", "issued_by",
             "subtotal", "discount_total", "taxable_base", "tax_total", "total",
-            "amount_functional", "issued_payload", "company", "created_at",
+            "amount_functional", "issued_payload", "content_hash", "company", "created_at",
         )
 
     def create(self, validated_data):

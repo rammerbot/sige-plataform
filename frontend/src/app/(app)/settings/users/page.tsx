@@ -1,12 +1,18 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
 import { TopBar } from "@/components/TopBar";
-import { DataTable } from "@/components/DataTable";
+import { EntityCardList, StatusBadge, CardAction } from "@/components/EntityCardList";
 import { LoadingState, ErrorState } from "@/components/ui/PageState";
+import { Alert } from "@/components/ui/Alert";
 import { useAuth } from "@/context/AuthContext";
-import { fetchMemberships, fetchRoles, updateMembership, createUserWithMembership } from "@/lib/api";
+import {
+  fetchMemberships,
+  fetchRoles,
+  updateMembership,
+  createUserWithMembership,
+  deleteMembership,
+} from "@/lib/api";
 import { getErrorMessage } from "@/lib/errors";
 import { swal } from "@/lib/swal";
 
@@ -16,39 +22,29 @@ export default function MembershipsPage() {
   const [roles, setRoles] = useState<Record<string, unknown>[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [selected, setSelected] = useState<Record<string, unknown> | null>(null);
-  const [roleId, setRoleId] = useState("");
-  const [active, setActive] = useState(true);
+  const [showForm, setShowForm] = useState(false);
+  const [editing, setEditing] = useState<Record<string, unknown> | null>(null);
   const [busy, setBusy] = useState(false);
-  const [showCreate, setShowCreate] = useState(false);
+
+  // create
   const [newEmail, setNewEmail] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [newFirst, setNewFirst] = useState("");
   const [newLast, setNewLast] = useState("");
   const [newRole, setNewRole] = useState("");
 
+  // edit
+  const [roleId, setRoleId] = useState("");
+  const [active, setActive] = useState(true);
+
   const load = () => {
     if (!companyId) return;
     setLoading(true);
     setError(null);
-    const params: Record<string, string> = { company: companyId };
-    Promise.all([fetchMemberships(params), fetchRoles()])
+    Promise.all([fetchMemberships({ company: companyId }), fetchRoles()])
       .then(([ms, rs]) => {
-        setRows(
-          (ms as Record<string, unknown>[]).map((m) => ({
-            id: m.id,
-            email: m.user_email || m.user,
-            role: m.role_name || m.role_code || "—",
-            role_id: m.role,
-            active: m.is_active ? "Sí" : "No",
-            owner: m.is_owner ? "Sí" : "No",
-            perms: Array.isArray(m.permission_codes)
-              ? (m.permission_codes as string[]).length
-              : "—",
-            raw: m,
-          }))
-        );
-        setRoles(rs as Record<string, unknown>[]);
+        setRows((ms as Record<string, unknown>[]) || []);
+        setRoles((rs as Record<string, unknown>[]) || []);
       })
       .catch((e) => setError(getErrorMessage(e)))
       .finally(() => setLoading(false));
@@ -59,34 +55,26 @@ export default function MembershipsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [companyId, tenantId]);
 
-  const onSelect = (row: Record<string, unknown>) => {
-    setSelected(row);
-    setRoleId(String(row.role_id || ""));
-    setActive(String(row.active) === "Sí");
+  const openCreate = () => {
+    setEditing(null);
+    setNewEmail("");
+    setNewPassword("");
+    setNewFirst("");
+    setNewLast("");
+    setNewRole(roles[0] ? String(roles[0].id) : "");
+    setShowForm(true);
   };
 
-  const onSave = async () => {
-    if (!selected?.id) return;
-    setBusy(true);
-    try {
-      await updateMembership(String(selected.id), {
-        role: roleId || null,
-        is_active: active,
-      });
-      await swal.toast("Membresía actualizada", "success");
-      setSelected(null);
-      load();
-    } catch (e) {
-      await swal.error("Error", getErrorMessage(e));
-    } finally {
-      setBusy(false);
-    }
+  const openEdit = (m: Record<string, unknown>) => {
+    setEditing(m);
+    setRoleId(String(m.role || ""));
+    setActive(Boolean(m.is_active !== false));
+    setShowForm(true);
   };
 
-  const onCreate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newEmail.trim() || !newPassword) {
-      await swal.error("Email y contraseña son obligatorios");
+  const onCreate = async () => {
+    if (!newEmail.trim() || !newPassword.trim()) {
+      await swal.error("Datos", "Email y contraseña son obligatorios.");
       return;
     }
     setBusy(true);
@@ -96,121 +84,141 @@ export default function MembershipsPage() {
         password: newPassword,
         first_name: newFirst.trim(),
         last_name: newLast.trim(),
-        role: newRole || null,
+        role: newRole || undefined,
+        company: companyId || undefined,
       });
-      await swal.success("Usuario creado", newEmail);
-      setShowCreate(false);
-      setNewEmail("");
-      setNewPassword("");
-      setNewFirst("");
-      setNewLast("");
-      setNewRole("");
+      await swal.success("Usuario creado");
+      setShowForm(false);
       load();
-    } catch (err) {
-      await swal.error("Error", getErrorMessage(err));
+    } catch (e) {
+      await swal.error("Error", getErrorMessage(e));
     } finally {
       setBusy(false);
     }
   };
 
+  const onUpdate = async () => {
+    if (!editing) return;
+    setBusy(true);
+    try {
+      await updateMembership(String(editing.id), {
+        role: roleId || null,
+        is_active: active,
+      });
+      await swal.success("Membresía actualizada");
+      setShowForm(false);
+      setEditing(null);
+      load();
+    } catch (e) {
+      await swal.error("Error", getErrorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onDelete = async (m: Record<string, unknown>) => {
+    const ok = await swal.confirm(
+      "Quitar acceso",
+      `¿Desactivar membresía de ${m.user_email || m.user}?`,
+      "Confirmar"
+    );
+    if (!ok) return;
+    try {
+      // Prefer soft: is_active false; hard delete if API allows
+      await updateMembership(String(m.id), { is_active: false });
+      try {
+        await deleteMembership(String(m.id));
+      } catch {
+        /* soft enough */
+      }
+      await swal.success("Acceso actualizado");
+      load();
+    } catch (e) {
+      await swal.error("Error", getErrorMessage(e));
+    }
+  };
+
   return (
     <>
-      <TopBar title="Usuarios y membresías" />
-      <div className="p-6 space-y-4 max-w-4xl">
-        <div className="flex flex-wrap justify-between items-center gap-2">
-          <p className="text-sm font-medium text-gray-500">
-            Asigna roles por empresa. Los permisos efectivos salen del rol.
-          </p>
-          <div className="flex gap-2">
-            <button type="button" onClick={() => setShowCreate(true)} className="sige-btn-primary text-sm">
-              + Nuevo usuario
-            </button>
-            <Link href="/settings/roles" className="sige-btn-ghost text-sm">
-              ← Roles y permisos
-            </Link>
+      <TopBar title="Usuarios" />
+      <div className="sige-page">
+        <div className="sige-page-header">
+          <div>
+            <h2 className="sige-page-title">Usuarios y membresías</h2>
+            <p className="sige-muted mt-0.5">
+              Alta de usuarios, roles y activación por empresa.
+            </p>
           </div>
         </div>
-
-        {showCreate && (
-          <form onSubmit={onCreate} className="sige-card p-5 space-y-3">
-            <h3 className="font-bold">Crear usuario y membresía</h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="sige-label">Email *</label>
-                <input className="sige-input" type="email" value={newEmail} onChange={(e) => setNewEmail(e.target.value)} required />
-              </div>
-              <div>
-                <label className="sige-label">Contraseña *</label>
-                <input className="sige-input" type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} required />
-              </div>
-              <div>
-                <label className="sige-label">Nombre</label>
-                <input className="sige-input" value={newFirst} onChange={(e) => setNewFirst(e.target.value)} />
-              </div>
-              <div>
-                <label className="sige-label">Apellido</label>
-                <input className="sige-input" value={newLast} onChange={(e) => setNewLast(e.target.value)} />
-              </div>
-              <div className="sm:col-span-2">
-                <label className="sige-label">Rol</label>
-                <select className="sige-input font-semibold" value={newRole} onChange={(e) => setNewRole(e.target.value)}>
-                  <option value="">— Sin rol —</option>
-                  {roles.map((r) => (
-                    <option key={String(r.id)} value={String(r.id)}>
-                      {String(r.code)} · {String(r.name)}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-            <div className="flex gap-2">
-              <button type="submit" disabled={busy} className="sige-btn-primary">
-                {busy ? "Creando…" : "Crear usuario"}
-              </button>
-              <button type="button" className="sige-btn-ghost" onClick={() => setShowCreate(false)}>
-                Cancelar
-              </button>
-            </div>
-          </form>
-        )}
+        {!companyId && <Alert variant="warning">Selecciona una empresa.</Alert>}
+        <div className="sige-toolbar">
+          <button type="button" className="sige-btn-ghost" onClick={load}>
+            Actualizar
+          </button>
+          <button type="button" className="sige-btn-primary" onClick={openCreate} disabled={!companyId}>
+            Nuevo usuario
+          </button>
+        </div>
         {error && <ErrorState message={error} onRetry={load} />}
         {loading ? (
           <LoadingState />
         ) : (
-          <DataTable
-            columns={[
-              { key: "email", label: "Usuario" },
-              { key: "role", label: "Rol" },
-              { key: "perms", label: "# Permisos" },
-              { key: "active", label: "Activo" },
-              { key: "owner", label: "Owner" },
-            ]}
-            rows={rows}
-            empty="Sin membresías"
-            onRowClick={onSelect}
+          <EntityCardList
+            empty="Sin usuarios / membresías"
+            items={rows.map((m) => ({
+              id: String(m.id),
+              title: String(m.user_email || m.user || "Usuario"),
+              badge: (
+                <StatusBadge tone={m.is_active === false ? "danger" : "success"}>
+                  {m.is_active === false ? "Inactivo" : "Activo"}
+                </StatusBadge>
+              ),
+              fields: [
+                { label: "Rol", value: String(m.role_name || m.role_code || "—") },
+                {
+                  label: "Permisos",
+                  value: Array.isArray(m.permission_codes)
+                    ? String((m.permission_codes as string[]).length)
+                    : "—",
+                },
+                { label: "Owner", value: m.is_owner ? "Sí" : "No" },
+              ],
+              actions: (
+                <>
+                  <CardAction onClick={() => openEdit(m)}>Editar</CardAction>
+                  <CardAction tone="danger" onClick={() => onDelete(m)}>
+                    Desactivar
+                  </CardAction>
+                </>
+              ),
+            }))}
           />
         )}
+      </div>
 
-        {selected && (
-          <div className="sige-card p-5 space-y-3">
-            <h3 className="font-bold">Editar · {String(selected.email)}</h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="sige-label">Rol</label>
-                <select
-                  className="sige-input font-semibold"
-                  value={roleId}
-                  onChange={(e) => setRoleId(e.target.value)}
-                >
-                  <option value="">— Sin rol —</option>
-                  {roles.map((r) => (
-                    <option key={String(r.id)} value={String(r.id)}>
-                      {String(r.code)} · {String(r.name)}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="flex items-end">
+      {showForm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="bg-white rounded-xl border border-gray-100 shadow-xl w-full max-w-md p-5 space-y-3">
+            {editing ? (
+              <>
+                <h3 className="text-lg font-bold text-[#20272B]">
+                  Editar · {String(editing.user_email || editing.user)}
+                </h3>
+                <label className="block">
+                  <span className="sige-label">Rol</span>
+                  <select
+                    className="sige-input font-semibold"
+                    value={roleId}
+                    onChange={(e) => setRoleId(e.target.value)}
+                  >
+                    <option value="">— Sin rol —</option>
+                    {roles.map((r) => (
+                      <option key={String(r.id)} value={String(r.id)}>
+                        {String(r.code)} · {String(r.name)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
                 <label className="flex items-center gap-2 text-sm font-semibold">
                   <input
                     type="checkbox"
@@ -219,19 +227,60 @@ export default function MembershipsPage() {
                   />
                   Membresía activa
                 </label>
-              </div>
-            </div>
-            <div className="flex gap-2">
-              <button type="button" disabled={busy} onClick={onSave} className="sige-btn-primary">
-                Guardar
-              </button>
-              <button type="button" className="sige-btn-ghost" onClick={() => setSelected(null)}>
-                Cancelar
-              </button>
-            </div>
+                <div className="flex gap-2 pt-2">
+                  <button type="button" className="sige-btn-ghost flex-1" onClick={() => setShowForm(false)}>
+                    Cancelar
+                  </button>
+                  <button type="button" className="sige-btn-primary flex-1" disabled={busy} onClick={onUpdate}>
+                    {busy ? "Guardando…" : "Guardar"}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <h3 className="text-lg font-bold text-[#20272B]">Nuevo usuario</h3>
+                <label className="block">
+                  <span className="sige-label">Email *</span>
+                  <input className="sige-input font-semibold" value={newEmail} onChange={(e) => setNewEmail(e.target.value)} />
+                </label>
+                <label className="block">
+                  <span className="sige-label">Contraseña *</span>
+                  <input type="password" className="sige-input font-semibold" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} />
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="block">
+                    <span className="sige-label">Nombre</span>
+                    <input className="sige-input" value={newFirst} onChange={(e) => setNewFirst(e.target.value)} />
+                  </label>
+                  <label className="block">
+                    <span className="sige-label">Apellido</span>
+                    <input className="sige-input" value={newLast} onChange={(e) => setNewLast(e.target.value)} />
+                  </label>
+                </div>
+                <label className="block">
+                  <span className="sige-label">Rol</span>
+                  <select className="sige-input font-semibold" value={newRole} onChange={(e) => setNewRole(e.target.value)}>
+                    <option value="">—</option>
+                    {roles.map((r) => (
+                      <option key={String(r.id)} value={String(r.id)}>
+                        {String(r.code)} · {String(r.name)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <div className="flex gap-2 pt-2">
+                  <button type="button" className="sige-btn-ghost flex-1" onClick={() => setShowForm(false)}>
+                    Cancelar
+                  </button>
+                  <button type="button" className="sige-btn-primary flex-1" disabled={busy} onClick={onCreate}>
+                    {busy ? "Creando…" : "Crear"}
+                  </button>
+                </div>
+              </>
+            )}
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </>
   );
 }

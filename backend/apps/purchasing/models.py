@@ -290,6 +290,9 @@ class SupplierInvoice(TimeStampedModel, SoftDeleteModel, CompanyScopedModel):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     number = models.CharField(max_length=60, verbose_name="Número de documento")
+    control_number = models.CharField(
+        max_length=60, blank=True, verbose_name="Número de control"
+    )
     supplier = models.ForeignKey(
         "suppliers.Supplier", on_delete=models.PROTECT, related_name="invoices"
     )
@@ -342,6 +345,50 @@ class SupplierInvoice(TimeStampedModel, SoftDeleteModel, CompanyScopedModel):
     @property
     def balance_due(self):
         return self.total - self.amount_paid
+
+
+
+class SupplierInvoiceLine(TimeStampedModel, CompanyScopedModel):
+    """Línea de factura de proveedor (detalle fiscal / costos)."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    invoice = models.ForeignKey(
+        SupplierInvoice, on_delete=models.CASCADE, related_name="lines"
+    )
+    product = models.ForeignKey(
+        "catalog.Product", on_delete=models.PROTECT, related_name="+"
+    )
+    description = models.CharField(max_length=255, blank=True)
+    quantity = models.DecimalField(
+        max_digits=18, decimal_places=6,
+        validators=[MinValueValidator(Decimal("0.000001"))],
+    )
+    unit_cost = models.DecimalField(
+        max_digits=18, decimal_places=6, default=Decimal("0"),
+        validators=[MinValueValidator(Decimal("0"))],
+    )
+    tax_rate = models.DecimalField(
+        max_digits=5, decimal_places=2, default=Decimal("16"),
+        verbose_name="Alícuota IVA (%)",
+    )
+    line_subtotal = models.DecimalField(max_digits=18, decimal_places=6, default=Decimal("0"))
+    tax_amount = models.DecimalField(max_digits=18, decimal_places=6, default=Decimal("0"))
+    line_total = models.DecimalField(max_digits=18, decimal_places=6, default=Decimal("0"))
+
+    class Meta:
+        verbose_name = "Línea de factura de proveedor"
+        verbose_name_plural = "Líneas de factura de proveedor"
+
+    def recalculate(self):
+        qty = Decimal(str(self.quantity or 0))
+        cost = Decimal(str(self.unit_cost or 0))
+        rate = Decimal(str(self.tax_rate or 0))
+        sub = (qty * cost).quantize(Decimal("0.000001"))
+        tax = (sub * rate / Decimal("100")).quantize(Decimal("0.000001"))
+        self.line_subtotal = sub
+        self.tax_amount = tax
+        self.line_total = sub + tax
+        return self
 
 
 class PurchaseCostAllocation(TimeStampedModel, CompanyScopedModel):

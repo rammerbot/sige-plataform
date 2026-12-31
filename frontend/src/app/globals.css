@@ -4,8 +4,11 @@
 
 :root {
   --brand: #ef7522;
+  --brand-dark: #d9651a;
   --ink: #20272b;
   --surface: #f4f5f7;
+  --card-shadow: 0 4px 14px -2px rgb(15 23 42 / 0.08), 0 2px 6px -2px rgb(15 23 42 / 0.04);
+  --card-shadow-hover: 0 12px 28px -6px rgb(15 23 42 / 0.12), 0 4px 12px -4px rgb(15 23 42 / 0.06);
 }
 
 html {
@@ -19,52 +22,203 @@ body {
   font-feature-settings: "kern", "liga";
 }
 
-/* Cards */
-.sige-card {
-  @apply bg-white rounded-2xl border border-gray-100/80 shadow-md shadow-gray-200/60;
+@layer components {
+  /* ——— Superficies (estilo panel Empresas) ——— */
+  .sige-card {
+    @apply bg-white rounded-xl border border-gray-100 p-4;
+    box-shadow: var(--card-shadow);
+    transition: box-shadow 0.2s ease, transform 0.15s ease, border-color 0.15s ease;
+  }
+
+  .sige-card-hover {
+    @apply sige-card;
+  }
+  .sige-card-hover:hover {
+    box-shadow: var(--card-shadow-hover);
+    border-color: rgb(254 215 170); /* orange-200 */
+  }
+
+  .sige-card-header {
+    @apply px-4 py-3 border-b border-gray-100 font-semibold text-sm tracking-tight text-[#20272B];
+  }
+
+  .sige-panel {
+    @apply bg-white rounded-xl border border-gray-100 overflow-hidden;
+    box-shadow: var(--card-shadow);
+  }
+
+  .sige-list {
+    @apply space-y-3;
+  }
+
+  .sige-list-item {
+    @apply bg-white rounded-xl border border-gray-100 p-4;
+    box-shadow: var(--card-shadow);
+    transition: box-shadow 0.2s ease, border-color 0.15s ease;
+  }
+  .sige-list-item:hover {
+    box-shadow: var(--card-shadow-hover);
+    border-color: rgb(254 215 170);
+  }
+
+  /* ——— Botones ——— */
+  .sige-btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold
+      transition shadow-sm active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none;
+  }
+
+  .sige-btn-primary {
+    @apply sige-btn bg-[#EF7522] text-white hover:bg-[#d9651a];
+    box-shadow: 0 4px 12px -2px rgb(239 117 34 / 0.35);
+  }
+  .sige-btn-primary:hover {
+    box-shadow: 0 6px 16px -2px rgb(239 117 34 / 0.45);
+  }
+
+  .sige-btn-dark {
+    @apply sige-btn bg-[#20272B] text-white hover:bg-black shadow-md;
+  }
+
+  .sige-btn-ghost {
+    @apply sige-btn bg-white border border-gray-200 text-gray-700 hover:bg-gray-50 shadow-sm;
+  }
+
+  .sige-btn-danger {
+    @apply sige-btn bg-red-600 text-white hover:bg-red-700 shadow-sm;
+  }
+
+  /* ——— Inputs ——— */
+  .sige-input {
+    @apply w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm bg-white
+      shadow-sm focus:outline-none focus:ring-2 focus:ring-[#EF7522]/30 focus:border-[#EF7522]/50;
+  }
+
+  .sige-label {
+    @apply block text-xs font-bold uppercase tracking-wide text-gray-500 mb-1;
+  }
+
+  /* ——— Tipografía ——— */
+  .sige-title {
+    @apply text-lg font-bold tracking-tight text-[#20272B];
+  }
+
+  .sige-muted {
+    @apply text-sm text-gray-500 font-medium;
+  }
+
+  /* ——— Badges (como Activa / Suspendida) ——— */
+  .sige-badge {
+    @apply inline-flex items-center text-xs font-bold px-2.5 py-0.5 rounded-full;
+  }
+  .sige-badge-success {
+    @apply sige-badge bg-green-100 text-green-700;
+  }
+  .sige-badge-warning {
+    @apply sige-badge bg-amber-100 text-amber-700;
+  }
+  .sige-badge-danger {
+    @apply sige-badge bg-red-100 text-red-700;
+  }
+  .sige-badge-neutral {
+    @apply sige-badge bg-gray-100 text-gray-600;
+  }
+  .sige-badge-brand {
+    @apply sige-badge bg-orange-100 text-[#EF7522];
+  }
+
+  /* ——— KPI ——— */
+  .sige-kpi {
+    @apply bg-white rounded-xl border border-gray-100 p-5;
+    box-shadow: var(--card-shadow);
+    transition: box-shadow 0.2s ease, border-color 0.15s ease;
+  }
+  .sige-kpi:hover {
+    box-shadow: var(--card-shadow-hover);
+    border-color: rgb(254 215 170);
+  }
+
+  /* ——— Tabs ——— */
+  .sige-tabs {
+    @apply flex gap-1 border-b border-gray-200;
+  }
+  .sige-tab {
+    @apply px-4 py-2.5 text-sm font-bold text-gray-500 border-b-2 border-transparent
+      hover:text-[#20272B] transition;
+  }
+  .sige-tab-active {
+    @apply sige-tab border-[#EF7522] text-[#EF7522];
+  }
+
+  /* ——— Page shell ——— */
+  .sige-page {
+    @apply p-6 space-y-4;
+  }
+  .sige-page-header {
+    @apply flex flex-wrap items-center justify-between gap-3 mb-1;
+  }
 }
 
-.sige-card-header {
-  @apply px-4 py-3 border-b border-gray-100 font-semibold text-sm tracking-tight text-[#20272B];
+/* Tablas dentro de panel elevado */
+.sige-panel table thead {
+  @apply bg-gray-50/90;
+}
+.sige-panel tbody tr {
+  @apply transition-colors;
+}
+.sige-panel tbody tr:hover {
+  @apply bg-orange-50/50;
 }
 
-/* Buttons */
-.sige-btn {
-  @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold
-    transition shadow-sm active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none;
-}
+@layer components {
+  /* ——— Tipografía admin ——— */
+  .sige-page-title {
+    @apply text-xl md:text-2xl font-bold tracking-tight text-[#20272B];
+  }
+  .sige-section-title {
+    @apply text-sm font-bold uppercase tracking-wider text-gray-500;
+  }
+  .sige-section-title-accent {
+    @apply text-base font-bold tracking-tight text-[#20272B] flex items-center gap-2;
+  }
+  .sige-section-title-accent::before {
+    content: "";
+    @apply inline-block w-1 h-4 rounded-full bg-[#EF7522] shrink-0;
+  }
 
-.sige-btn-primary {
-  @apply sige-btn bg-[#EF7522] text-white shadow-orange-200/50 hover:bg-[#d9651a] hover:shadow-md;
-}
-
-.sige-btn-dark {
-  @apply sige-btn bg-[#20272B] text-white hover:bg-black;
-}
-
-.sige-btn-ghost {
-  @apply sige-btn bg-white border border-gray-200 text-gray-700 hover:bg-gray-50 shadow-sm;
-}
-
-.sige-btn-danger {
-  @apply sige-btn bg-red-600 text-white hover:bg-red-700;
-}
-
-/* Inputs */
-.sige-input {
-  @apply w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm bg-white
-    shadow-sm focus:outline-none focus:ring-2 focus:ring-[#EF7522]/30 focus:border-[#EF7522]/50;
-}
-
-.sige-label {
-  @apply block text-xs font-bold uppercase tracking-wide text-gray-500 mb-1;
-}
-
-/* Typography helpers */
-.sige-title {
-  @apply text-lg font-bold tracking-tight text-[#20272B];
-}
-
-.sige-muted {
-  @apply text-sm text-gray-500 font-medium;
+  /* ——— Formularios admin ——— */
+  .sige-form-section {
+    @apply bg-white rounded-xl border border-gray-100 p-4 md:p-5 space-y-3;
+    box-shadow: var(--card-shadow);
+    transition: box-shadow 0.2s ease, border-color 0.15s ease;
+  }
+  .sige-form-section:hover {
+    box-shadow: var(--card-shadow-hover);
+    border-color: rgb(254 215 170 / 0.8);
+  }
+  .sige-form-grid {
+    @apply grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3;
+  }
+  .sige-form-actions {
+    @apply flex flex-wrap items-center gap-2 pt-2 border-t border-gray-100;
+  }
+  .sige-toolbar {
+    @apply flex flex-wrap items-center justify-between gap-3 p-3 md:p-4
+      bg-white rounded-xl border border-gray-100;
+    box-shadow: var(--card-shadow);
+  }
+  .sige-step {
+    @apply flex items-center gap-2 px-4 py-2 rounded-2xl border text-sm font-bold shadow-sm transition;
+  }
+  .sige-step-active {
+    @apply sige-step bg-[#EF7522] text-white border-[#EF7522] shadow-md shadow-orange-300/40;
+  }
+  .sige-step-idle {
+    @apply sige-step bg-white text-gray-500 border-gray-200;
+  }
+  .sige-field-hint {
+    @apply text-[11px] font-medium text-gray-400 mt-1;
+  }
+  .sige-table-wrap {
+    @apply sige-panel overflow-hidden;
+  }
 }

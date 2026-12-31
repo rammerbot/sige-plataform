@@ -170,12 +170,12 @@ SIMPLE_JWT = {
 SPECTACULAR_SETTINGS = {
     "TITLE": "SIGE API",
     "DESCRIPTION": "Sistema Integral de Gestión Empresarial - API REST (Familia RammerBot)",
-    "VERSION": "0.2.0",
+    "VERSION": "0.22.66",
     "SERVE_INCLUDE_SCHEMA": False,
 }
 
 CORS_ALLOWED_ORIGINS = os.environ.get(
-    "CORS_ALLOWED_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000"
+    "CORS_ALLOWED_ORIGINS", "http://localhost:3200,http://127.0.0.1:3200"
 ).split(",")
 CORS_ALLOW_CREDENTIALS = True
 CORS_ALLOW_HEADERS = [
@@ -193,7 +193,7 @@ CORS_ALLOW_HEADERS = [
     "x-branch-id",
 ]
 CSRF_TRUSTED_ORIGINS = os.environ.get(
-    "CSRF_TRUSTED_ORIGINS", "http://localhost:3000"
+    "CSRF_TRUSTED_ORIGINS", "http://localhost:3200"
 ).split(",")
 
 # Celery
@@ -255,7 +255,7 @@ if SENTRY_DSN:
         environment=SENTRY_ENVIRONMENT,
         traces_sample_rate=SENTRY_TRACES_SAMPLE_RATE,
         send_default_pii=False,
-        release=os.environ.get("SENTRY_RELEASE", "sige@0.22.10"),
+        release=os.environ.get("SENTRY_RELEASE", "sige@0.22.66"),
     )
 
 
@@ -269,3 +269,13 @@ EMAIL_USE_TLS = os.environ.get("EMAIL_USE_TLS", "True").lower() in ("1", "true",
 EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "")
 EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")
 DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "noreply@sige.rammerbot.com")
+
+
+# Gastos recurrentes – diario 06:00 (requiere celery beat)
+CELERY_BEAT_SCHEDULE = {
+    **globals().get("CELERY_BEAT_SCHEDULE", {}),
+    "expenses-generate-recurring-daily": {
+        "task": "expenses.generate_recurring_due",
+        "schedule": 60.0 * 60.0 * 24.0,  # cada 24h; en prod usar crontab 0 6 * * *
+    },
+}

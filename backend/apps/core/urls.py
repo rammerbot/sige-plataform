@@ -16,8 +16,8 @@ def health_check(request):
     payload = {
         "status": "ok",
         "service": "SIGE API",
-        "version": "0.22.53",
-        "phase": "Panel admin unificado y mejorado",
+        "version": "0.23.0.2",
+        "phase": "Puertos 8200/3200 + compose producción",
         "brand": "RammerBot",
     }
     deep = request.query_params.get("deep") in ("1", "true", "yes")

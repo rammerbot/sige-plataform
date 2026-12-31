@@ -8,10 +8,10 @@ export function KpiCard({
   hint?: string;
 }) {
   return (
-    <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-5">
-      <div className="text-sm text-gray-500">{label}</div>
-      <div className="mt-1 text-2xl font-semibold text-[#20272B]">{value}</div>
-      {hint && <div className="mt-1 text-xs text-gray-400">{hint}</div>}
+    <div className="sige-kpi">
+      <div className="text-sm font-medium text-gray-500">{label}</div>
+      <div className="mt-1.5 text-2xl font-bold tracking-tight text-[#20272B]">{value}</div>
+      {hint && <div className="mt-1 text-xs font-medium text-gray-400">{hint}</div>}
     </div>
   );
 }

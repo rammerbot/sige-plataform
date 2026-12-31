@@ -1,6 +1,19 @@
+# Changelog – SIGE
+
+## [0.22.66.1] – 2026-12-27 – Consistency release
+
+### Fixed
+- Versión unificada a `0.22.66` / `0.22.66.1` en API, docs, package.json, Sentry release y archivo `VERSION`.
+- Documentación de seguridad reescrita: controles **implementados** vs **parciales/pendientes**.
+- Bloque de “Estado del proyecto” homogenizado en todos los docs (V10 – Estabilización).
+- Credenciales de demo eliminadas de documentación, UI de login y scripts; solo existen en `seed_demo` (entorno local).
+- Matriz de implementación de RB-001…RB-018 añadida en `docs/BUSINESS_RULES.md`.
+
+---
+
 # BLOQUE A – Changelog de cambios aplicados
 **Proyecto:** SIGE (Sistema Integral de Gestión Empresarial)  
-**Versión base:** v0.21.0-v10  
+**Versión base:** v0.22.66-v10  
 **Fecha:** 2026-12-25  
 **Alcance:** Puntos 1–8 del Bloque A (producción)
 
@@ -537,3 +550,34 @@ start → movimientos del período → mark/unmark → refresh → complete | ca
 
 ### Front
 - /treasury/reconciliations
+
+---
+
+## Fase 1 (80→90%) – Gastos recurrentes + aprobaciones por monto
+
+### Modelos
+- `ExpenseApprovalPolicy` (umbrales por monto/moneda/permiso)
+- `ExpenseApprovalLog`
+- `RecurringExpense` (daily/weekly/monthly/quarterly/yearly)
+- Estados Expense: draft → pending_approval → approved|rejected → confirmed | voided
+
+### API
+- `/expenses/policies/`
+- `/expenses/recurring/` + `generate_now` + `run_due`
+- `/expenses/expenses/{id}/submit|approve|reject|confirm|void|logs`
+- `/expenses/expenses/pending/`
+
+### Celery
+- task `expenses.generate_recurring_due` (beat diario)
+
+### Seed
+- `python manage.py seed_expenses_fase1`
+
+---
+
+## UI – Estilo unificado (panel Empresas → app)
+
+- Tokens: `--card-shadow`, `--card-shadow-hover`
+- Clases: `.sige-card`, `.sige-card-hover`, `.sige-panel`, `.sige-kpi`, `.sige-badge-*`, `.sige-tab`
+- DataTable, KpiCard, Empty/Loading/Error, TopBar, Sidebar con sombra y hover naranja
+- Sustitución de cards planas en dashboard, POS, caja, tesorería

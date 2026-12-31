@@ -8,7 +8,10 @@ from .models import (
 
 @admin.register(PaymentMethod)
 class PaymentMethodAdmin(admin.ModelAdmin):
-    list_display = ("code", "name", "method_type", "currency", "company")
+    list_display = ("code", "name", "method_type", "currency", "is_default", "is_active", "company")
+    list_filter = ("method_type", "currency", "is_active", "is_default")
+    search_fields = ("code", "name")
+    ordering = ("sort_order", "name")
 
 
 class SaleLineInline(admin.TabularInline):

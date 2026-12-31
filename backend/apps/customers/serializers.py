@@ -22,6 +22,10 @@ class CustomerSerializer(serializers.ModelSerializer):
             "company", "tenant", "created_at",
         )
         read_only_fields = ("id", "tenant", "company", "registered_at", "created_at")
+        extra_kwargs = {
+            "code": {"required": False, "allow_blank": True},
+            "person_type": {"required": False},
+        }
 
     def create(self, validated_data):
         contacts = validated_data.pop("contacts", [])

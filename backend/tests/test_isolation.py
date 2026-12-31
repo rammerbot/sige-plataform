@@ -345,3 +345,76 @@ class TestCatalogIsolation:
         codes = [r.get("code") for r in results]
         assert "CA" in codes
         assert "CB" not in codes
+
+
+@pytest.mark.django_db
+class TestCatalogIsolation:
+    """Un usuario no debe ver productos de otra empresa."""
+
+    def test_products_scoped_to_company(self, api_client, user_a, company_a, company_b):
+        from apps.catalog.models import Product, Category
+        cat_a = Category.objects.create(tenant=company_a.tenant, company=company_a, name="Cat A", code="CA")
+        Product.objects.create(
+            tenant=company_a.tenant, company=company_a, category=cat_a,
+            sku="SKU-A", name="Producto A", sale_price=10, is_active=True,
+        )
+        Product.objects.create(
+            tenant=company_b.tenant, company=company_b,
+            sku="SKU-B", name="Producto B", sale_price=20, is_active=True,
+        )
+        api_client.force_authenticate(user=user_a)
+        api_client.credentials(HTTP_X_COMPANY_ID=str(company_a.id), HTTP_X_TENANT_ID=str(company_a.tenant_id))
+        response = api_client.get("/api/v1/catalog/products/")
+        assert response.status_code == 200
+        results = response.data.get("results", response.data)
+        skus = [p["sku"] for p in results]
+        assert "SKU-A" in skus
+        assert "SKU-B" not in skus
+
+
+@pytest.mark.django_db
+class TestCustomerIsolation:
+    """Un usuario no debe ver clientes de otra empresa."""
+
+    def test_customers_scoped_to_company(self, api_client, user_a, company_a, company_b):
+        from apps.customers.models import Customer
+        Customer.objects.create(
+            tenant=company_a.tenant, company=company_a,
+            legal_name="Cliente A", tax_id="J-11111111", is_active=True,
+        )
+        Customer.objects.create(
+            tenant=company_b.tenant, company=company_b,
+            legal_name="Cliente B", tax_id="J-22222222", is_active=True,
+        )
+        api_client.force_authenticate(user=user_a)
+        api_client.credentials(HTTP_X_COMPANY_ID=str(company_a.id), HTTP_X_TENANT_ID=str(company_a.tenant_id))
+        response = api_client.get("/api/v1/customers/")
+        assert response.status_code == 200
+        results = response.data.get("results", response.data)
+        names = [c.get("legal_name") or c.get("name") for c in results]
+        assert "Cliente A" in names
+        assert "Cliente B" not in names
+
+
+@pytest.mark.django_db
+class TestSalesIsolation:
+    """Un usuario no debe ver ventas de otra empresa."""
+
+    def test_sales_scoped_to_company(self, api_client, user_a, company_a, company_b):
+        from apps.sales.models import Sale
+        Sale.objects.create(
+            tenant=company_a.tenant, company=company_a,
+            number="VT-A-001", status="draft", total=100, is_active=True,
+        )
+        Sale.objects.create(
+            tenant=company_b.tenant, company=company_b,
+            number="VT-B-001", status="draft", total=200, is_active=True,
+        )
+        api_client.force_authenticate(user=user_a)
+        api_client.credentials(HTTP_X_COMPANY_ID=str(company_a.id), HTTP_X_TENANT_ID=str(company_a.tenant_id))
+        response = api_client.get("/api/v1/sales/sales/")
+        assert response.status_code == 200
+        results = response.data.get("results", response.data)
+        numbers = [s["number"] for s in results]
+        assert "VT-A-001" in numbers
+        assert "VT-B-001" not in numbers

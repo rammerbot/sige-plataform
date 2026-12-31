@@ -137,7 +137,7 @@ class SupplierInvoiceViewSet(CompanyScopedMixin, viewsets.ModelViewSet):
 
     def get_queryset(self):
         return self.get_company_queryset(
-            SupplierInvoice.objects.select_related("supplier", "purchase_order")
+            SupplierInvoice.objects.select_related("supplier", "purchase_order", "goods_receipt").prefetch_related("lines", "lines__product")
         )
 
     def perform_create(self, serializer):
@@ -157,6 +157,37 @@ class SupplierInvoiceViewSet(CompanyScopedMixin, viewsets.ModelViewSet):
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         invoice.refresh_from_db()
         return Response(SupplierInvoiceSerializer(invoice).data)
+
+    @action(detail=False, methods=["post"], url_path="register")
+    def register(self, request):
+        """Registro integral: stock + factura + CxP."""
+        company = getattr(request, "company", None)
+        if not company:
+            raise ValidationError({"company": "Se requiere X-Company-ID."})
+        try:
+            payload = request.data if isinstance(request.data, dict) else dict(request.data)
+            result = PurchasingService.register_purchase_invoice(
+                company=company, user=request.user, data=payload
+            )
+        except Exception as e:
+            msg = getattr(e, "message_dict", None) or getattr(e, "messages", None) or str(e)
+            return Response({"detail": msg}, status=status.HTTP_400_BAD_REQUEST)
+        inv = result["invoice"]
+        inv = (
+            SupplierInvoice.objects.select_related(
+                "supplier", "purchase_order", "goods_receipt"
+            )
+            .prefetch_related("lines", "lines__product")
+            .get(pk=inv.pk)
+        )
+        return Response(
+            {
+                "invoice": SupplierInvoiceSerializer(inv).data,
+                "purchase_order_id": str(result["purchase_order"].id),
+                "goods_receipt_id": str(result["goods_receipt"].id),
+            },
+            status=status.HTTP_201_CREATED,
+        )
 
 
 class PurchaseCostAllocationViewSet(CompanyScopedMixin, viewsets.ModelViewSet):

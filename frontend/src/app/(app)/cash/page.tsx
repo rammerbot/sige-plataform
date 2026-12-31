@@ -296,7 +296,7 @@ export default function CashPage() {
       {success && <Alert variant="success" onClose={() => setSuccess(null)}>{success}</Alert>}
 
       {/* Apertura */}
-      <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+      <section className="sige-card-hover p-5">
         <h2 className="mb-3 text-lg font-semibold text-slate-800">Apertura de sesión</h2>
         {openSession ? (
           <p className="text-sm text-emerald-700">
@@ -351,7 +351,7 @@ export default function CashPage() {
 
       {/* Movimientos (solo sesión abierta) */}
       {openSession && (
-        <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+        <section className="sige-card-hover p-5">
           <h2 className="mb-3 text-lg font-semibold text-slate-800">Movimientos de jornada</h2>
           <div className="flex flex-wrap items-end gap-3">
             <label className="flex flex-col text-sm">
@@ -409,7 +409,7 @@ export default function CashPage() {
 
       {/* Detalle de sesión seleccionada / abierta */}
       {selected && (
-        <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+        <section className="sige-card-hover p-5">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-lg font-semibold text-slate-800">
               Detalle de sesión
@@ -530,7 +530,7 @@ export default function CashPage() {
       )}
 
       {/* Historial de sesiones */}
-      <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+      <section className="sige-card-hover p-5">
         <h2 className="mb-3 text-lg font-semibold text-slate-800">Historial de sesiones</h2>
         <div className="overflow-x-auto">
           <table className="min-w-full text-left text-sm">

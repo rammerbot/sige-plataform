@@ -47,6 +47,8 @@ class StrictPermission(BasePermission):
             # Intentar cargar desde memberships si no vienen en el request
             user_codes = _load_permission_codes(user, request)
 
+        if "*" in user_codes:
+            return True
         for code in required:
             if code not in user_codes:
                 return False
@@ -54,14 +56,24 @@ class StrictPermission(BasePermission):
 
 
 def _load_permission_codes(user, request=None) -> set:
-    """Carga los permission_codes del usuario para el tenant/company actual."""
-    from apps.permissions.models import UserMembership
+    """
+    Carga los permission_codes del usuario para el tenant/company actual.
+    - is_owner / is_platform_admin → acceso total (*)
+    - Rol M2M permissions → códigos del rol
+    """
+    from apps.permissions.models import UserMembership, Permission
+
+    if getattr(user, "is_platform_admin", False) or getattr(user, "is_superuser", False):
+        return {"*"}
 
     tenant_id = None
     company_id = None
     if request:
         tenant_id = getattr(request, "tenant_id", None) or request.headers.get("X-Tenant-ID")
         company_id = getattr(request, "company_id", None) or request.headers.get("X-Company-ID")
+        company = getattr(request, "company", None)
+        if company and not company_id:
+            company_id = str(company.id)
 
     qs = UserMembership.objects.filter(user=user, is_active=True).select_related("role")
     if tenant_id:
@@ -69,13 +81,25 @@ def _load_permission_codes(user, request=None) -> set:
     if company_id:
         qs = qs.filter(company_id=company_id)
 
+    # Sin filtro company: si el header no llegó, usar todas las membresías activas del user
+    memberships = list(qs)
+    if not memberships and company_id:
+        memberships = list(
+            UserMembership.objects.filter(user=user, is_active=True).select_related("role")
+        )
+
     codes = set()
-    for m in qs:
+    for m in memberships:
+        if m.is_owner:
+            # Propietario: todos los permisos del catálogo
+            return {"*"}
         if m.role_id:
-            codes.update(m.role.permission_codes or [])
-        # permission_codes directos en membership (overrides)
-        if hasattr(m, "permission_codes") and m.permission_codes:
-            codes.update(m.permission_codes)
+            try:
+                codes.update(
+                    m.role.permissions.values_list("code", flat=True)
+                )
+            except Exception:
+                pass
     return codes
 
 

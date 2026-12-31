@@ -108,20 +108,35 @@ Disponible en `/admin/` (usuario staff). Usar con precaución en producción; pr
 
 | Campo | Valor |
 |-------|-------|
-| **Versión API** | `0.16.0` |
-| **Fase / bloque** | V5 – Fiscal / Facturación (UI + motor backend) |
-| **Fecha doc.** | 2026-12-25 |
+| **Versión** | `0.22.66.1` |
+| **Versión API** | `0.22.66` |
+| **Fase / bloque** | V10 – Estabilización (núcleo operativo completo) |
+| **Fecha** | 2026-12-27 |
 | **Stack** | Django 5.1 + DRF · Next.js 14 · PostgreSQL · Redis · Celery · Docker |
 
-### Bloques cerrados (operativos)
+### Bloques operativos (cerrados en esta versión)
 
-| Bloque | Alcance UI |
-|--------|------------|
+| Bloque | Alcance |
+|--------|---------|
 | V1 | POS / ventas (USD+Bs, multipago, caja, devoluciones, ticket) |
 | V2 | Proveedores, OC, recepción→stock, factura proveedor, CxP |
 | V3 | Existencias, kardex, transferencias, conteo físico, alertas |
 | V4 | Caja, CxC, gastos, tesorería, CxP |
-| **V5** | Documentos fiscales desde venta, emisión, NC, PDF, series, impuestos |
+| V5 | Documentos fiscales desde venta, emisión, NC, PDF, series, impuestos |
+| V6–V9 | Producción (BOM), notificaciones, marketing, imports, integraciones |
+| **V10** | Comisiones, config empresa, menú por permisos, estabilización |
+
+### Credenciales de desarrollo
+
+No se publican contraseñas en la documentación. En entorno local:
+
+```bash
+docker compose exec backend python manage.py seed_demo
+```
+
+El comando imprime las credenciales de demo y del administrador de plataforma. **Nunca** reutilizar esas cuentas en producción.
+
+
 
 ### Ejecución local
 
@@ -135,8 +150,8 @@ docker compose exec backend python manage.py seed_demo
 # Docs  http://localhost:8000/api/docs/
 ```
 
-**Demo:** `demo@sige.rammerbot.com` / `Demo1234!`  
-**Admin:** `admin@rammerbot.com` / `Admin1234!`
+**Desarrollo:** ejecutar `python manage.py seed_demo` (credenciales impresas en consola).  
+**Admin plataforma:** solo disponible tras `seed_demo` en entorno local (no usar en producción).
 
 ### Dual moneda (USD + Bs)
 

@@ -66,6 +66,9 @@ class UserMembershipSerializer(serializers.ModelSerializer):
         return str(obj.company) if obj.company_id else None
 
     def get_permission_codes(self, obj):
+        if getattr(obj, "is_owner", False):
+            from apps.permissions.models import Permission
+            return list(Permission.objects.values_list("code", flat=True)) or ["*"]
         if not obj.role_id:
             return []
         return list(obj.role.permissions.values_list("code", flat=True))

@@ -235,7 +235,7 @@ export default function ReconciliationsPage() {
             </Alert>
           )}
 
-          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="sige-card-hover p-4">
             <h2 className="mb-3 text-sm font-semibold text-slate-700">Nueva conciliación</h2>
             <label className="mb-2 block text-xs text-slate-500">
               Cuenta
@@ -292,7 +292,7 @@ export default function ReconciliationsPage() {
             </button>
           </div>
 
-          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="sige-card-hover p-4">
             <h2 className="mb-2 text-sm font-semibold text-slate-700">Sesiones</h2>
             <ul className="max-h-64 space-y-1 overflow-auto text-sm">
               {list.length === 0 && (
@@ -367,7 +367,7 @@ export default function ReconciliationsPage() {
             </div>
           )}
 
-          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+          <div className="sige-panel">
             <table className="w-full text-sm">
               <thead className="bg-slate-50 text-left text-xs uppercase text-slate-500">
                 <tr>

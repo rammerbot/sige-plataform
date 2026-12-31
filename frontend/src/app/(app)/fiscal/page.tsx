@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { TopBar } from "@/components/TopBar";
+import { PlanBanner } from "@/components/PlanBanner";
 import { DataTable } from "@/components/DataTable";
 import { LoadingState, ErrorState } from "@/components/ui/PageState";
 import { useAuth } from "@/context/AuthContext";
@@ -181,7 +182,9 @@ export default function FiscalPage() {
 
   return (
     <>
+      <>
       <TopBar title="Fiscal · Documentos" />
+      <PlanBanner />
       <div className="p-6 space-y-5 max-w-5xl">
         <div className="flex flex-wrap gap-2">
           <Link href="/fiscal/series" className="sige-btn-ghost text-sm">Series</Link>

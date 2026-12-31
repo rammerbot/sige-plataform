@@ -14,6 +14,39 @@ from .models import (
 
 
 class InvoicingService:
+
+    @classmethod
+    def _tenant_of(cls, obj):
+        return getattr(obj, "tenant", None) or getattr(getattr(obj, "company", None), "tenant", None)
+
+    @classmethod
+    def _assert_plan_for_series(cls, company, series):
+        """Enforcement SaaS: fiscal solo si el plan lo permite."""
+        from apps.subscriptions.plan_enforcement import PlanEnforcementService
+
+        tenant = getattr(company, "tenant", None)
+        if tenant is None:
+            return
+        is_fiscal = bool(getattr(series, "is_fiscal", False))
+        if is_fiscal:
+            PlanEnforcementService.assert_can_issue_fiscal(tenant)
+            PlanEnforcementService.assert_fiscal_monthly_quota(tenant, company=company)
+        else:
+            PlanEnforcementService.assert_can_issue_ticket(tenant)
+
+    @classmethod
+    def _force_non_fiscal_if_plan_blocks(cls, company, prefer_non_fiscal: bool) -> bool:
+        """Si el plan no tiene fiscal, forzar ticket aunque el cliente pida factura."""
+        from apps.subscriptions.plan_enforcement import PlanEnforcementService
+
+        tenant = getattr(company, "tenant", None)
+        if tenant is None:
+            return prefer_non_fiscal
+        limits = PlanEnforcementService.get_limits(tenant)
+        if not limits.allow_fiscal_invoicing:
+            return True
+        return prefer_non_fiscal
+
     @classmethod
     def _recalc_document(cls, document: FiscalDocument):
         subtotal = Decimal("0")
@@ -74,6 +107,28 @@ class InvoicingService:
             )
         company = sale.company
         customer = sale.customer
+        if not getattr(sale, "branch_id", None):
+            from apps.branches.models import Branch
+            sale.branch = (
+                Branch.objects.filter(company=company, is_active=True).order_by("id").first()
+                or Branch.objects.filter(company=company).order_by("id").first()
+            )
+            if not sale.branch_id:
+                raise ValidationError("La venta no tiene sucursal y la empresa no tiene sucursales.")
+        # Receptor: personalizado (cliente con RIF/CI) o Consumidor Final (VE)
+        if customer:
+            cust_tax = (getattr(customer, "tax_id", None) or "").strip()
+            cust_name = (
+                getattr(customer, "display_name", None)
+                or getattr(customer, "legal_name", None)
+                or getattr(customer, "trade_name", None)
+                or str(customer)
+            )
+            cust_addr = getattr(customer, "address", "") or ""
+        else:
+            cust_tax = ""
+            cust_name = "CONSUMIDOR FINAL"
+            cust_addr = ""
         doc = FiscalDocument.objects.create(
             tenant=sale.tenant,
             company=company,
@@ -83,12 +138,12 @@ class InvoicingService:
             status=FiscalDocument.Status.DRAFT,
             branch=sale.branch,
             customer=customer,
-            issuer_tax_id=company.tax_id,
-            issuer_name=company.legal_name,
+            issuer_tax_id=company.tax_id or "",
+            issuer_name=company.legal_name or getattr(company, "name", "") or "",
             issuer_address=getattr(company, "address", "") or "",
-            customer_tax_id=getattr(customer, "tax_id", "") or "",
-            customer_name=customer.display_name if customer else "",
-            customer_address=getattr(customer, "address", "") or "",
+            customer_tax_id=cust_tax,
+            customer_name=cust_name,
+            customer_address=cust_addr,
             sale=sale,
             currency=sale.currency,
             emission_provider=emission_provider,
@@ -131,7 +186,11 @@ class InvoicingService:
 
     @classmethod
     def get_default_series(cls, company, document_type=None, prefer_non_fiscal=True):
-        """Obtiene serie por defecto para la empresa (no fiscal primero si aplica)."""
+        """Serie por defecto.
+
+        - prefer_non_fiscal=True (POS consumidor final): ticket/comprobante no fiscal.
+        - prefer_non_fiscal=False (factura personalizada): serie fiscal tipo invoice.
+        """
         qs = DocumentSeries.objects.filter(company=company, is_active=True)
         if document_type:
             qs = qs.filter(document_type=document_type)
@@ -144,25 +203,120 @@ class InvoicingService:
             series = qs.filter(is_fiscal=False).order_by("id").first()
             if series:
                 return series
-        return qs.order_by("id").first()
+            return qs.order_by("id").first()
+        # Factura personalizada / fiscal
+        series = qs.filter(
+            document_type=DocumentSeries.DocumentType.INVOICE,
+            is_fiscal=True,
+        ).order_by("id").first()
+        if series:
+            return series
+        series = qs.filter(is_fiscal=True).order_by("id").first()
+        if series:
+            return series
+        series = qs.filter(
+            document_type=DocumentSeries.DocumentType.INVOICE
+        ).order_by("id").first()
+        return series or qs.order_by("id").first()
+
+
+    @classmethod
+    def ensure_company_series(cls, company):
+        """Crea series mínimas (ticket no fiscal + factura) si la empresa no tiene ninguna activa.
+
+        Evita el caso «venta OK sin PDF» por falta de configuración inicial.
+        """
+        from apps.branches.models import Branch
+
+        qs = DocumentSeries.objects.filter(company=company, is_active=True)
+        tenant = company.tenant
+        branch = (
+            Branch.objects.filter(company=company, is_active=True).order_by("id").first()
+            or Branch.objects.filter(company=company).order_by("id").first()
+        )
+        defaults_common = {"tenant": tenant, "branch": branch, "next_number": 1, "padding": 8}
+
+        # Siempre asegurar ticket no fiscal + factura (get_or_create es idempotente)
+        DocumentSeries.objects.get_or_create(
+            company=company,
+            code="TICKET",
+            defaults={
+                **defaults_common,
+                "name": "Comprobante / ticket (consumidor final)",
+                "document_type": DocumentSeries.DocumentType.NON_FISCAL,
+                "prefix": "T-",
+                "is_fiscal": False,
+            },
+        )
+        DocumentSeries.objects.get_or_create(
+            company=company,
+            code="FACT",
+            defaults={
+                **defaults_common,
+                "name": "Factura fiscal",
+                "document_type": DocumentSeries.DocumentType.INVOICE,
+                "prefix": "F-",
+                "is_fiscal": True,
+                "control_number_next": 1,
+            },
+        )
+        DocumentSeries.objects.get_or_create(
+            company=company,
+            code="NC",
+            defaults={
+                **defaults_common,
+                "name": "Nota de crédito",
+                "document_type": DocumentSeries.DocumentType.CREDIT_NOTE,
+                "prefix": "NC-",
+                "is_fiscal": True,
+                "control_number_next": 1,
+            },
+        )
+        return DocumentSeries.objects.filter(company=company, is_active=True)
 
     @classmethod
     @transaction.atomic
     def ensure_sale_document(cls, sale, user=None, prefer_non_fiscal=True):
         """
         Garantiza un documento comercial para la venta:
-        usa serie no fiscal por defecto y la emite con numeración real.
+        usa serie no fiscal por defecto (consumidor final) o fiscal (personalizada)
+        y la emite con numeración real cuando corresponde.
         """
-        existing = FiscalDocument.objects.filter(sale=sale).exclude(
-            status=FiscalDocument.Status.VOIDED
-            if hasattr(FiscalDocument.Status, "VOIDED")
-            else "voided"
-        ).first()
+        existing = (
+            FiscalDocument.objects.filter(sale=sale, is_active=True)
+            .exclude(status="voided")
+            .select_related("series")
+            .order_by("-created_at")
+            .first()
+        )
         if existing:
             return existing
+
+        cls.ensure_company_series(sale.company)
+        # Plan básico sin fiscal → siempre TICKET aunque el cliente pida factura
+        prefer_non_fiscal = cls._force_non_fiscal_if_plan_blocks(
+            sale.company, prefer_non_fiscal
+        )
         series = cls.get_default_series(sale.company, prefer_non_fiscal=prefer_non_fiscal)
         if not series:
-            return None
+            # Último recurso: cualquier serie usable desde venta
+            series = (
+                DocumentSeries.objects.filter(company=sale.company, is_active=True)
+                .exclude(
+                    document_type__in=[
+                        DocumentSeries.DocumentType.CREDIT_NOTE,
+                        DocumentSeries.DocumentType.DEBIT_NOTE,
+                        DocumentSeries.DocumentType.WITHHOLDING,
+                    ]
+                )
+                .order_by("id")
+                .first()
+            )
+        if not series:
+            raise ValidationError(
+                "No hay series documentales configuradas para esta empresa. "
+                "Cree una serie TICKET o FACT en Facturación."
+            )
         return cls.create_from_sale(
             sale, series, user=user, auto_issue=not series.is_fiscal
         )
@@ -173,17 +327,26 @@ class InvoicingService:
         """
         Emite el documento: asigna numeración, congela snapshot, marca inmutable.
         Spec 13.4 – no se puede modificar silenciosamente después.
+        Único camino de emisión fiscal del sistema (consolidado).
         """
         if document.status != FiscalDocument.Status.DRAFT:
             raise ValidationError("Solo se emiten documentos en borrador.")
         if not document.lines.exists():
             raise ValidationError("El documento no tiene líneas.")
 
+        # Enforcement por plan SaaS (fiscal vs ticket)
+        if document.series_id:
+            series = document.series
+            cls._assert_plan_for_series(document.company, series)
+
         cls._recalc_document(document)
         number, control = DocumentSeries.allocate_number(document.series_id)
         document.number = number
         if control is not None:
             document.control_number = str(control)
+        elif document.series.is_fiscal and not document.control_number:
+            # Fallback: no debería ocurrir tras allocate_number mejorado
+            document.control_number = document.number
         document.status = FiscalDocument.Status.ISSUED
         document.issued_at = timezone.now()
         document.issued_by = user
@@ -212,6 +375,15 @@ class InvoicingService:
             ],
             "issued_at": document.issued_at.isoformat(),
         }
+        import hashlib, json
+        try:
+            payload_bytes = json.dumps(document.issued_payload, sort_keys=True, default=str).encode("utf-8")
+            digest = hashlib.sha256(payload_bytes).hexdigest()
+            document.issued_payload["content_hash"] = digest
+            if hasattr(document, "content_hash"):
+                document.content_hash = digest
+        except Exception:
+            pass
         document.save()
 
         FiscalDocumentEvent.objects.create(
@@ -222,22 +394,62 @@ class InvoicingService:
             user=user,
         )
 
-        # Adaptador de emisión (placeholder – no constituye cumplimiento legal por sí solo)
+        # Emisión digital solo si el plan lo permite (Profesional+)
         provider = document.emission_provider
         if provider and provider.provider_type != EmissionProvider.ProviderType.MANUAL:
-            FiscalDocumentEvent.objects.create(
-                tenant=document.tenant, company=document.company, document=document,
-                event_type=FiscalDocumentEvent.EventType.EMISSION_SENT,
-                message=f"Enviado a medio de emisión: {provider.code} ({provider.provider_type})",
-                payload={"provider": provider.code, "config_keys": list((provider.config or {}).keys())},
-                user=user,
-            )
+            from apps.subscriptions.plan_enforcement import PlanEnforcementService
+            tenant = document.tenant
+            try:
+                if tenant:
+                    PlanEnforcementService.assert_can_use_digital_emission(tenant)
+                FiscalDocumentEvent.objects.create(
+                    tenant=document.tenant, company=document.company, document=document,
+                    event_type=FiscalDocumentEvent.EventType.EMISSION_SENT,
+                    message=f"Enviado a medio de emisión: {provider.code} ({provider.provider_type})",
+                    payload={
+                        "provider": provider.code,
+                        "provider_type": provider.provider_type,
+                        "config_keys": list((provider.config or {}).keys()),
+                        "digital": True,
+                    },
+                    user=user,
+                )
+                # Hook adaptador (stub / HTTP) — no es homologación legal por sí solo
+                try:
+                    from apps.invoicing.providers import get_provider
+                    adapter = get_provider(provider)
+                    if adapter and hasattr(adapter, "send"):
+                        adapter.send(document)
+                except Exception as send_exc:
+                    FiscalDocumentEvent.objects.create(
+                        tenant=document.tenant, company=document.company, document=document,
+                        event_type=FiscalDocumentEvent.EventType.EMISSION_ERROR,
+                        message=f"Error en emisión digital: {send_exc}",
+                        payload={"error": str(send_exc)},
+                        user=user,
+                    )
+            except Exception as plan_exc:
+                # Documento ya emitido localmente; no se envía digital
+                FiscalDocumentEvent.objects.create(
+                    tenant=document.tenant, company=document.company, document=document,
+                    event_type=FiscalDocumentEvent.EventType.ISSUED,
+                    message=(
+                        f"Documento emitido localmente. Emisión digital omitida: {plan_exc}"
+                    ),
+                    payload={"digital_skipped": True, "reason": str(plan_exc)},
+                    user=user,
+                )
         return document
 
     @classmethod
     @transaction.atomic
     def issue_credit_note(cls, original: FiscalDocument, series: DocumentSeries, lines_data, reason, user=None):
+        from apps.subscriptions.plan_enforcement import PlanEnforcementService
+        tenant = cls._tenant_of(original)
         """Nota de crédito referenciada al documento original (corrección autorizada)."""
+        if tenant:
+            PlanEnforcementService.assert_can_issue_credit_debit_note(tenant)
+            PlanEnforcementService.assert_can_issue_fiscal(tenant)
         if original.status != FiscalDocument.Status.ISSUED:
             raise ValidationError("Solo se corrigen documentos emitidos.")
         if series.document_type != DocumentSeries.DocumentType.CREDIT_NOTE:
@@ -283,6 +495,11 @@ class InvoicingService:
     @classmethod
     @transaction.atomic
     def issue_debit_note(cls, original: FiscalDocument, series: DocumentSeries, lines_data, reason, user=None):
+        from apps.subscriptions.plan_enforcement import PlanEnforcementService
+        tenant = cls._tenant_of(original)
+        if tenant:
+            PlanEnforcementService.assert_can_issue_credit_debit_note(tenant)
+            PlanEnforcementService.assert_can_issue_fiscal(tenant)
         """Nota de débito referenciada al documento original (auditoría / contabilidad)."""
         if original.status != FiscalDocument.Status.ISSUED:
             raise ValidationError("Solo se emite ND sobre documentos emitidos.")

@@ -162,6 +162,7 @@ export default function FiscalDocumentDetailPage() {
     <>
       <TopBar title={`Fiscal ${doc.number || ""}`} />
       <div className="p-6 max-w-3xl space-y-4">
+        <button type="button" onClick={() => window.print()} className="px-3 py-1.5 text-sm font-medium border rounded-lg hover:bg-gray-50 mr-2">Imprimir</button>
         <button type="button" className="text-sm font-semibold text-gray-500" onClick={() => router.push("/fiscal")}>
           ← Documentos
         </button>
@@ -273,6 +274,69 @@ export default function FiscalDocumentDetailPage() {
             Descargar PDF
           </button>
         </div>
+      
+      {/* Vista de impresión SENIAT */}
+      <div className="mt-6 p-6 bg-white border rounded-lg print:shadow-none" id="seniat-print">
+        <div className="text-center mb-4">
+          <h1 className="text-xl font-bold">FACTURA</h1>
+          <p className="text-sm text-gray-600">Documento fiscal conforme SENIAT</p>
+        </div>
+        <div className="grid grid-cols-2 gap-4 text-sm mb-4">
+          <div>
+            <p className="font-semibold">Emisor</p>
+            <p>{String(doc.issuer_name || "")}</p>
+            <p>RIF: {String(doc.issuer_tax_id || "")}</p>
+            <p>{String(doc.issuer_address || "")}</p>
+          </div>
+          <div className="text-right">
+            <p>N° Factura: <strong>{String(doc.number || "")}</strong></p>
+            <p>N° Control: <strong>{String(doc.control_number || "—")}</strong></p>
+            <p>Fecha: {doc.issued_at ? new Date(String(doc.issued_at)).toLocaleString("es-VE") : "—"}</p>
+          </div>
+        </div>
+        <div className="border-t pt-3 mb-4">
+          <p className="font-semibold">Adquirente</p>
+          <p>{String(doc.customer_name || "Consumidor final")}</p>
+          <p>RIF/Cédula: {String(doc.customer_tax_id || "—")}</p>
+        </div>
+        <table className="w-full text-sm mb-4">
+          <thead className="border-b">
+            <tr>
+              <th className="text-left py-1">Descripción</th>
+              <th className="text-right">Cant.</th>
+              <th className="text-right">P. Unit.</th>
+              <th className="text-right">Total</th>
+            </tr>
+          </thead>
+          <tbody>
+            {((doc.lines as any[]) || []).map((l: any, i: number) => (
+              <tr key={i} className="border-b">
+                <td className="py-1">{l.description}{l.is_exempt ? " (E)" : ""}</td>
+                <td className="text-right">{l.quantity}</td>
+                <td className="text-right">{fmt(l.unit_price)}</td>
+                <td className="text-right">{fmt(l.line_total)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <div className="text-right text-sm space-y-1">
+          <p>Base imponible: {fmt(doc.taxable_base)} {doc.currency}</p>
+          <p>IVA: {fmt(doc.tax_total)} {doc.currency}</p>
+          <p className="font-bold text-base">Total: {fmt(doc.total)} {doc.currency}</p>
+          {doc.currency !== "VES" && doc.exchange_rate && (
+            <p className="text-xs text-gray-600">
+              Equivalente Bs: {fmt(Number(doc.total) * Number(doc.exchange_rate))} 
+              (Tasa: {fmt(doc.exchange_rate)})
+            </p>
+          )}
+        </div>
+        <div className="mt-6 pt-4 border-t text-xs text-gray-500">
+          <p>N° de Control desde el N° {doc.control_from || "—"} hasta el N° {doc.control_to || "—"}</p>
+          <p>Imprenta digital: {doc.imprenta_name || "—"} · RIF: {doc.imprenta_tax_id || "—"}</p>
+          <p>Autorización: {doc.imprenta_authorization || "—"}</p>
+        </div>
+      </div>
+
       </div>
     </>
   );

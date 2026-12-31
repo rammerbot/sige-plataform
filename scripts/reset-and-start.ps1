@@ -31,4 +31,4 @@ Write-Host ""
 Write-Host "Listo." -ForegroundColor Green
 Write-Host "  API:  http://localhost:8000/api/v1/health/"
 Write-Host "  Docs: http://localhost:8000/api/docs/"
-Write-Host "  Demo: demo@sige.rammerbot.com / Demo1234!"
+Write-Host "  Demo: demo@example.local / (ver salida de seed_demo)"

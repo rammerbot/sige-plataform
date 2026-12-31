@@ -17,6 +17,17 @@ class FinancialAccountViewSet(CompanyScopedMixin, viewsets.ModelViewSet):
         resolve_tenant_context(self.request)
         return self.get_company_queryset(FinancialAccount.objects.filter(is_active=True))
 
+    def perform_create(self, serializer):
+        resolve_tenant_context(self.request)
+        company = getattr(self.request, "company", None)
+        if not company:
+            raise ValidationError({"company": "Se requiere X-Company-ID válido."})
+        serializer.save(
+            company=company,
+            tenant=company.tenant,
+            created_by=getattr(self.request, "user", None),
+        )
+
 class FinancialMovementViewSet(CompanyScopedMixin, viewsets.ModelViewSet):
     serializer_class = FinancialMovementSerializer
     http_method_names = ["get", "post", "head", "options"]

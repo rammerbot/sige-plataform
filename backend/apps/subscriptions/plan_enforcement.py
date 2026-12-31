@@ -30,21 +30,33 @@ class PlanLimits:
     allow_advanced_reports: bool
     allow_production: bool
     allow_pos: bool
+    # Facturación (SaaS)
+    allow_fiscal_invoicing: bool = False
+    allow_non_fiscal_ticket: bool = True
+    allow_credit_debit_notes: bool = False
+    allow_digital_emission: bool = False
+    max_fiscal_docs_month: int = 0  # 0 = ilimitado si allow_fiscal
 
 
 # Defaults seguros cuando no hay plan o plan sin features
+# Sin plan activo: ticket operativo, sin factura fiscal (plan básico implícito)
 SAFE_DEFAULTS = PlanLimits(
     max_companies=1,
     max_branches=1,
     max_warehouses=1,
     max_users=3,
-    max_cash_registers=1,
+    max_cash_registers=2,
     allowed_modules={"core", "catalog", "inventory", "sales", "customers", "suppliers"},
     allow_multi_company=False,
     allow_api=False,
     allow_advanced_reports=False,
     allow_production=False,
     allow_pos=True,
+    allow_fiscal_invoicing=False,
+    allow_non_fiscal_ticket=True,
+    allow_credit_debit_notes=False,
+    allow_digital_emission=False,
+    max_fiscal_docs_month=0,
 )
 
 
@@ -64,29 +76,49 @@ class PlanEnforcementService:
 
     @classmethod
     def get_active_subscription(cls, tenant):
-        """Obtiene la suscripción activa o en trial del tenant."""
+        """Obtiene la suscripción operativa más reciente del tenant."""
         from apps.subscriptions.models import Subscription
 
-        return (
+        if tenant is None:
+            return None
+        tid = getattr(tenant, "pk", tenant)
+        sub = (
             Subscription.objects.filter(
-                tenant=tenant,
-                status__in=["active", "trial", "grace"],
+                tenant_id=tid,
+                is_active=True,
+                status__in=["active", "trial", "past_due"],
             )
             .select_related("plan")
             .prefetch_related("plan__features")
-            .order_by("-started_at")
+            .order_by("-starts_at", "-created_at")
+            .first()
+        )
+        if sub:
+            return sub
+        # Legacy: activa sin is_active coherente
+        return (
+            Subscription.objects.filter(tenant_id=tid)
+            .exclude(status__in=["cancelled", "suspended"])
+            .select_related("plan")
+            .prefetch_related("plan__features")
+            .order_by("-starts_at", "-created_at")
             .first()
         )
 
     @classmethod
     def get_limits(cls, tenant) -> PlanLimits:
-        """Resuelve los límites efectivos del tenant."""
+        """Resuelve los límites efectivos del tenant (PlanFeature key/value)."""
         sub = cls.get_active_subscription(tenant)
         if not sub or not sub.plan:
             return SAFE_DEFAULTS
 
         plan = sub.plan
-        features = {f.code: f.value for f in plan.features.all()}
+        # Modelo real: PlanFeature.key / PlanFeature.value
+        features = {}
+        for f in plan.features.all():
+            k = getattr(f, "key", None) or getattr(f, "code", None)
+            if k:
+                features[str(k)] = f.value
 
         def _int(key, default):
             try:
@@ -100,13 +132,23 @@ class PlanEnforcementService:
                 return val
             return str(val).lower() in ("1", "true", "yes", "on")
 
-        allowed = set()
-        for f in plan.features.all():
-            if f.feature_type == "module" and f.is_enabled:
-                allowed.add(f.code)
-
-        if not allowed:
-            allowed = SAFE_DEFAULTS.allowed_modules.copy()
+        allowed = SAFE_DEFAULTS.allowed_modules.copy()
+        # Módulos habilitados vía feature_* = true
+        module_keys = {
+            "feature_pos": "pos",
+            "feature_api": "api",
+            "feature_production": "production",
+            "feature_marketing": "marketing",
+            "feature_integrations": "integrations",
+            "feature_commissions": "commissions",
+            "feature_reports": "reports",
+            "feature_fiscal_invoicing": "invoicing_fiscal",
+        }
+        for feat_key, mod in module_keys.items():
+            if _bool(feat_key, False):
+                allowed.add(mod)
+        # Núcleo siempre
+        allowed |= {"core", "catalog", "inventory", "sales", "customers", "suppliers"}
 
         return PlanLimits(
             max_companies=_int("max_companies", 1),
@@ -115,11 +157,16 @@ class PlanEnforcementService:
             max_users=_int("max_users", 3),
             max_cash_registers=_int("max_cash_registers", 1),
             allowed_modules=allowed,
-            allow_multi_company=_bool("allow_multi_company", False),
-            allow_api=_bool("allow_api", False),
-            allow_advanced_reports=_bool("allow_advanced_reports", False),
-            allow_production=_bool("allow_production", False),
-            allow_pos=_bool("allow_pos", True),
+            allow_multi_company=_bool("allow_multi_company", False) or _bool("feature_multi_company", False),
+            allow_api=_bool("feature_api", False) or _bool("allow_api", False),
+            allow_advanced_reports=_bool("feature_reports", False) or _bool("allow_advanced_reports", False),
+            allow_production=_bool("feature_production", False) or _bool("allow_production", False),
+            allow_pos=_bool("feature_pos", True) if "feature_pos" in features else _bool("allow_pos", True),
+            allow_fiscal_invoicing=_bool("feature_fiscal_invoicing", False),
+            allow_non_fiscal_ticket=_bool("feature_non_fiscal_ticket", True),
+            allow_credit_debit_notes=_bool("feature_credit_debit_notes", False),
+            allow_digital_emission=_bool("feature_digital_emission", False),
+            max_fiscal_docs_month=_int("max_fiscal_docs_month", 0),
         )
 
     @classmethod
@@ -250,5 +297,81 @@ class PlanEnforcementService:
                 "advanced_reports": limits.allow_advanced_reports,
                 "production": limits.allow_production,
                 "pos": limits.allow_pos,
+                "fiscal_invoicing": limits.allow_fiscal_invoicing,
+                "non_fiscal_ticket": limits.allow_non_fiscal_ticket,
+                "credit_debit_notes": limits.allow_credit_debit_notes,
+                "digital_emission": limits.allow_digital_emission,
+            },
+            "fiscal": {
+                "max_docs_month": limits.max_fiscal_docs_month,
             },
         }
+
+    @classmethod
+    def assert_can_use_digital_emission(cls, tenant):
+        """Plan Profesional+: envío a proveedor digital / electrónico."""
+        limits = cls.get_limits(tenant)
+        if not limits.allow_digital_emission:
+            raise ValidationError(
+                "Su plan no incluye emisión digital. "
+                "Disponible desde el plan Profesional."
+            )
+        if not limits.allow_fiscal_invoicing:
+            raise ValidationError(
+                "La emisión digital requiere facturación fiscal activa en el plan."
+            )
+
+    @classmethod
+    def assert_can_issue_fiscal(cls, tenant):
+        """El plan debe permitir facturación fiscal (series is_fiscal / FACT)."""
+        limits = cls.get_limits(tenant)
+        if not limits.allow_fiscal_invoicing:
+            raise ValidationError(
+                "Su plan no incluye facturación fiscal. "
+                "Puede emitir comprobantes (ticket) o actualizar al plan Profesional/Empresarial."
+            )
+
+    @classmethod
+    def assert_can_issue_ticket(cls, tenant):
+        """Comprobante no fiscal (TICKET)."""
+        limits = cls.get_limits(tenant)
+        if not limits.allow_non_fiscal_ticket and not limits.allow_fiscal_invoicing:
+            raise ValidationError(
+                "Su plan no permite emitir documentos de venta. Contacte a soporte."
+            )
+
+    @classmethod
+    def assert_can_issue_credit_debit_note(cls, tenant):
+        limits = cls.get_limits(tenant)
+        if not limits.allow_credit_debit_notes:
+            raise ValidationError(
+                "Su plan no incluye notas de crédito/débito. Actualice su plan."
+            )
+
+    @classmethod
+    def assert_fiscal_monthly_quota(cls, tenant, company=None):
+        """Tope mensual de documentos fiscales (0 = sin tope)."""
+        limits = cls.get_limits(tenant)
+        if not limits.allow_fiscal_invoicing:
+            return
+        if not limits.max_fiscal_docs_month or limits.max_fiscal_docs_month <= 0:
+            return
+        from django.utils import timezone
+        from apps.invoicing.models import FiscalDocument, DocumentSeries
+
+        start = timezone.now().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        qs = FiscalDocument.objects.filter(
+            tenant=tenant,
+            status="issued",
+            issued_at__gte=start,
+            series__is_fiscal=True,
+        )
+        if company is not None:
+            qs = qs.filter(company=company)
+        used = qs.count()
+        if used >= limits.max_fiscal_docs_month:
+            raise ValidationError(
+                f"Límite mensual de documentos fiscales alcanzado ({limits.max_fiscal_docs_month}). "
+                "Actualice su plan o espere al próximo periodo."
+            )
+

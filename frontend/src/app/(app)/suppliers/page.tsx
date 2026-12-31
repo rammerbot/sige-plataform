@@ -2,23 +2,38 @@
 
 import { useEffect, useState } from "react";
 import { TopBar } from "@/components/TopBar";
-import { DataTable } from "@/components/DataTable";
-import { LoadingState, ErrorState } from "@/components/ui/PageState";
+import { EntityCardList, StatusBadge, CardAction } from "@/components/EntityCardList";
+import { Alert } from "@/components/ui/Alert";
+import { ErrorState, LoadingState } from "@/components/ui/PageState";
 import { useAuth } from "@/context/AuthContext";
-import { createSupplier, fetchSuppliers } from "@/lib/api";
+import { createSupplier, updateSupplier, deleteSupplier, fetchSuppliers } from "@/lib/api";
 import { getErrorMessage } from "@/lib/errors";
 import { swal } from "@/lib/swal";
+
+type FormState = {
+  code: string;
+  legal_name: string;
+  tax_id: string;
+  phone: string;
+  email: string;
+};
+
+const empty = (): FormState => ({
+  code: "",
+  legal_name: "",
+  tax_id: "",
+  phone: "",
+  email: "",
+});
 
 export default function SuppliersPage() {
   const { companyId } = useAuth();
   const [rows, setRows] = useState<Record<string, unknown>[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [code, setCode] = useState("");
-  const [legalName, setLegalName] = useState("");
-  const [taxId, setTaxId] = useState("");
-  const [phone, setPhone] = useState("");
-  const [email, setEmail] = useState("");
+  const [showForm, setShowForm] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [form, setForm] = useState<FormState>(empty());
   const [busy, setBusy] = useState(false);
 
   const load = () => {
@@ -26,17 +41,7 @@ export default function SuppliersPage() {
     setLoading(true);
     setError(null);
     fetchSuppliers()
-      .then((list) =>
-        setRows(
-          (list as Record<string, unknown>[]).map((s) => ({
-            code: s.code,
-            name: s.legal_name || s.trade_name,
-            tax_id: s.tax_id || "—",
-            phone: s.phone || "—",
-            email: s.email || "—",
-          }))
-        )
-      )
+      .then((list) => setRows((list as Record<string, unknown>[]) || []))
       .catch((e) => setError(getErrorMessage(e)))
       .finally(() => setLoading(false));
   };
@@ -46,86 +51,159 @@ export default function SuppliersPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [companyId]);
 
-  const onCreate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!code.trim() || !legalName.trim()) {
-      await swal.error("Datos incompletos", "Código y razón social son obligatorios.");
+  const openCreate = () => {
+    setEditingId(null);
+    setForm(empty());
+    setShowForm(true);
+  };
+
+  const openEdit = (s: Record<string, unknown>) => {
+    setEditingId(String(s.id));
+    setForm({
+      code: String(s.code || ""),
+      legal_name: String(s.legal_name || s.name || ""),
+      tax_id: String(s.tax_id || ""),
+      phone: String(s.phone || ""),
+      email: String(s.email || ""),
+    });
+    setShowForm(true);
+  };
+
+  const onSave = async () => {
+    if (!form.code.trim() || !form.legal_name.trim()) {
+      await swal.error("Datos", "Código y razón social son obligatorios.");
       return;
     }
     setBusy(true);
     try {
-      await createSupplier({
-        code: code.trim(),
-        legal_name: legalName.trim(),
-        tax_id: taxId.trim(),
-        phone: phone.trim(),
-        email: email.trim(),
-        currency: "USD",
-      });
-      await swal.toast("Proveedor creado", "success");
-      setCode("");
-      setLegalName("");
-      setTaxId("");
-      setPhone("");
-      setEmail("");
+      const payload = {
+        code: form.code.trim(),
+        legal_name: form.legal_name.trim(),
+        tax_id: form.tax_id.trim(),
+        phone: form.phone.trim(),
+        email: form.email.trim(),
+      };
+      if (editingId) {
+        await updateSupplier(editingId, payload);
+        await swal.success("Proveedor actualizado");
+      } else {
+        await createSupplier(payload);
+        await swal.success("Proveedor creado");
+      }
+      setShowForm(false);
       load();
-    } catch (err) {
-      await swal.error("No se creó", getErrorMessage(err));
+    } catch (e) {
+      await swal.error("Error", getErrorMessage(e));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const onDelete = async (s: Record<string, unknown>) => {
+    const ok = await swal.confirm(
+      "Eliminar proveedor",
+      `¿Eliminar ${s.code} – ${s.legal_name || s.name}?`,
+      "Eliminar"
+    );
+    if (!ok) return;
+    try {
+      await deleteSupplier(String(s.id));
+      await swal.success("Proveedor eliminado");
+      load();
+    } catch (e) {
+      await swal.error("Error", getErrorMessage(e));
     }
   };
 
   return (
     <>
       <TopBar title="Proveedores" />
-      <div className="p-6 space-y-6 max-w-5xl">
-        <form onSubmit={onCreate} className="sige-card p-5 space-y-3">
-          <h2 className="sige-title text-base">Alta de proveedor</h2>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="sige-label">Código *</label>
-              <input className="sige-input font-semibold" value={code} onChange={(e) => setCode(e.target.value)} required />
-            </div>
-            <div>
-              <label className="sige-label">Razón social *</label>
-              <input className="sige-input font-semibold" value={legalName} onChange={(e) => setLegalName(e.target.value)} required />
-            </div>
-            <div>
-              <label className="sige-label">RIF / Tax ID</label>
-              <input className="sige-input" value={taxId} onChange={(e) => setTaxId(e.target.value)} />
-            </div>
-            <div>
-              <label className="sige-label">Teléfono</label>
-              <input className="sige-input" value={phone} onChange={(e) => setPhone(e.target.value)} />
-            </div>
-            <div className="sm:col-span-2">
-              <label className="sige-label">Email</label>
-              <input type="email" className="sige-input" value={email} onChange={(e) => setEmail(e.target.value)} />
-            </div>
+      <div className="sige-page">
+        <div className="sige-page-header">
+          <div>
+            <h2 className="sige-page-title">Proveedores</h2>
+            <p className="sige-muted mt-0.5">Alta, edición y baja de proveedores.</p>
           </div>
-          <button type="submit" disabled={busy || !companyId} className="sige-btn-primary">
-            {busy ? "Guardando…" : "Crear proveedor"}
+        </div>
+        {!companyId && <Alert variant="warning">Selecciona una empresa.</Alert>}
+        <div className="sige-toolbar">
+          <button type="button" className="sige-btn-ghost" onClick={load}>
+            Actualizar
           </button>
-        </form>
-
+          <button type="button" className="sige-btn-primary" onClick={openCreate} disabled={!companyId}>
+            Nuevo proveedor
+          </button>
+        </div>
         {error && <ErrorState message={error} onRetry={load} />}
         {loading ? (
           <LoadingState />
         ) : (
-          <DataTable
-            columns={[
-              { key: "code", label: "Código" },
-              { key: "name", label: "Nombre" },
-              { key: "tax_id", label: "RIF" },
-              { key: "phone", label: "Teléfono" },
-              { key: "email", label: "Email" },
-            ]}
-            rows={rows}
+          <EntityCardList
             empty="Sin proveedores"
+            items={rows.map((s) => ({
+              id: String(s.id),
+              title: String(s.legal_name || s.name || s.code),
+              badge: (
+                <StatusBadge tone={s.is_active === false ? "danger" : "success"}>
+                  {s.is_active === false ? "Inactivo" : "Activo"}
+                </StatusBadge>
+              ),
+              fields: [
+                { label: "Código", value: String(s.code || "—") },
+                { label: "RIF", value: String(s.tax_id || "—") },
+                { label: "Teléfono", value: String(s.phone || "—") },
+                { label: "Email", value: String(s.email || "—") },
+              ],
+              actions: (
+                <>
+                  <CardAction onClick={() => openEdit(s)}>Editar</CardAction>
+                  <CardAction tone="danger" onClick={() => onDelete(s)}>
+                    Eliminar
+                  </CardAction>
+                </>
+              ),
+            }))}
           />
         )}
       </div>
+
+      {showForm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="bg-white rounded-xl border border-gray-100 shadow-xl w-full max-w-md p-5 space-y-3">
+            <h3 className="text-lg font-bold text-[#20272B]">
+              {editingId ? "Editar proveedor" : "Nuevo proveedor"}
+            </h3>
+            <label className="block">
+              <span className="sige-label">Código *</span>
+              <input className="sige-input font-semibold" value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} />
+            </label>
+            <label className="block">
+              <span className="sige-label">Razón social *</span>
+              <input className="sige-input font-semibold" value={form.legal_name} onChange={(e) => setForm({ ...form, legal_name: e.target.value })} />
+            </label>
+            <label className="block">
+              <span className="sige-label">RIF</span>
+              <input className="sige-input" value={form.tax_id} onChange={(e) => setForm({ ...form, tax_id: e.target.value })} />
+            </label>
+            <label className="block">
+              <span className="sige-label">Teléfono</span>
+              <input className="sige-input" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
+            </label>
+            <label className="block">
+              <span className="sige-label">Email</span>
+              <input className="sige-input" type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
+            </label>
+            <div className="flex gap-2 pt-2">
+              <button type="button" className="sige-btn-ghost flex-1" onClick={() => setShowForm(false)}>
+                Cancelar
+              </button>
+              <button type="button" className="sige-btn-primary flex-1" disabled={busy} onClick={onSave}>
+                {busy ? "Guardando…" : "Guardar"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 }

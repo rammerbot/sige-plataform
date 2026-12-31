@@ -25,8 +25,7 @@ from apps.inventory.models import (
 from apps.companies.models import CompanySettings
 
 
-class InsufficientStockError(ValidationError):
-    pass
+from apps.inventory.stock_movement_service import InsufficientStockError, StockMovementService
 
 
 class InventoryService:
@@ -175,181 +174,30 @@ class InventoryService:
         return document
 
     @classmethod
-    def _move_in(
-        cls, *, company, warehouse, product, variant, quantity, unit_cost,
-        document, document_line, reason, movement_date, user=None, lot=None,
-        serial_codes=None,
-    ):
-        quantity = Decimal(quantity)
-        unit_cost = Decimal(unit_cost)
-        if lot is None and document_line is not None:
-            lot = getattr(document_line, "lot", None)
-
-        balance = cls._get_or_create_balance(company, warehouse, product, variant)
-        before = balance.quantity_on_hand
-        after = before + quantity
-
-        if after > 0:
-            total_value = (before * balance.avg_cost) + (quantity * unit_cost)
-            balance.avg_cost = (total_value / after).quantize(Decimal("0.000001"))
-        balance.quantity_on_hand = after
-        balance.save(update_fields=["quantity_on_hand", "avg_cost", "updated_at"])
-
-        StockMovement.objects.create(
-            tenant=company.tenant,
-            company=company,
-            document=document,
-            document_line=document_line,
-            product=product,
-            variant=variant,
-            warehouse=warehouse,
-            direction=StockMovement.DIRECTION_IN,
-            quantity=quantity,
-            unit_cost=unit_cost,
-            total_cost=quantity * unit_cost,
-            balance_before=before,
-            balance_after=after,
-            lot=lot,
-            reason=reason or "",
-            movement_date=movement_date,
-            created_by=user,
+    @classmethod
+    def _move_in(cls, *, company, warehouse, product, variant, quantity, unit_cost, document=None, document_line=None, reason="", movement_date=None, user=None, lot=None, serial_codes=None):
+        """Delegado a StockMovementService."""
+        return StockMovementService.move_in(
+            company=company, warehouse=warehouse, product=product, variant=variant,
+            quantity=quantity, unit_cost=unit_cost, document=document,
+            document_line=document_line, reason=reason, movement_date=movement_date,
+            user=user, lot=lot,
         )
 
-        if lot is not None:
-            ProductLot.objects.filter(pk=lot.pk).update(
-                quantity=(Decimal(str(lot.quantity or 0)) + quantity),
-                warehouse=warehouse,
-            )
-            lot.refresh_from_db(fields=["quantity", "warehouse"])
-
-        codes = list(serial_codes or [])
-        if not codes and document_line is not None:
-            notes = (getattr(document_line, "notes", None) or "").strip()
-            if notes.lower().startswith("serials:"):
-                codes = [c.strip() for c in notes[8:].split(",") if c.strip()]
-        if codes:
-            LotSerialService.register_serials_in(
-                company=company,
-                product=product,
-                variant=variant,
-                warehouse=warehouse,
-                lot=lot,
-                serial_codes=codes,
-            )
-
-        cls._refresh_alerts(company, warehouse, product, variant, balance)
 
     @classmethod
-    def _move_out(
-        cls, *, company, warehouse, product, variant, quantity, unit_cost,
-        document, document_line, reason, movement_date, user=None, lot=None,
-        serial_codes=None,
-    ):
-        """
-        Salida de stock. Si el producto controla lotes y no se indica lote,
-        aplica FEFO (First Expired, First Out) repartiendo la cantidad.
-        """
-        quantity = Decimal(quantity)
-        balance = cls._get_or_create_balance(company, warehouse, product, variant)
-        before = balance.quantity_on_hand
-        after = before - quantity
+    def _move_out(cls, *, company, warehouse, product, variant, quantity, unit_cost=None, document=None, document_line=None, reason="", movement_date=None, user=None, lot=None, serial_codes=None, allow_negative=None):
+        """Delegado a StockMovementService."""
+        if allow_negative is None:
+            allow_negative = cls._allow_negative(company)
+        return StockMovementService.move_out(
+            company=company, warehouse=warehouse, product=product, variant=variant,
+            quantity=quantity, unit_cost=unit_cost, document=document,
+            document_line=document_line, reason=reason, movement_date=movement_date,
+            user=user, lot=lot, allow_negative=allow_negative,
+        )
 
-        if after < 0 and not cls._allow_negative(company):
-            raise InsufficientStockError(
-                f"Stock insuficiente para {product.sku} en {warehouse.code}. "
-                f"Disponible: {before}, solicitado: {quantity}."
-            )
 
-        cost = Decimal(unit_cost) if unit_cost else balance.avg_cost
-        track_lots = bool(getattr(product, "track_lots", False))
-        track_serials = bool(getattr(product, "track_serials", False))
-
-        # Lote explícito en línea
-        if lot is None and document_line is not None:
-            lot = getattr(document_line, "lot", None)
-
-        allocations = []  # (lot|None, qty, serials)
-        if track_lots and lot is None:
-            allocations = LotSerialService.allocate_fefo(
-                company=company,
-                warehouse=warehouse,
-                product=product,
-                variant=variant,
-                quantity=quantity,
-            )
-        elif lot is not None:
-            allocations = [(lot, quantity, list(serial_codes or []))]
-        else:
-            allocations = [(None, quantity, list(serial_codes or []))]
-
-        # Si hay series en notes
-        if track_serials and document_line is not None and not any(a[2] for a in allocations):
-            notes = (getattr(document_line, "notes", None) or "").strip()
-            if notes.lower().startswith("serials:"):
-                codes = [c.strip() for c in notes[8:].split(",") if c.strip()]
-                if codes and len(allocations) == 1:
-                    allocations = [(allocations[0][0], allocations[0][1], codes)]
-
-        remaining_balance_before = before
-        for alloc_lot, alloc_qty, alloc_serials in allocations:
-            alloc_qty = Decimal(str(alloc_qty))
-            line_after = remaining_balance_before - alloc_qty
-            StockMovement.objects.create(
-                tenant=company.tenant,
-                company=company,
-                document=document,
-                document_line=document_line,
-                product=product,
-                variant=variant,
-                warehouse=warehouse,
-                direction=StockMovement.DIRECTION_OUT,
-                quantity=alloc_qty,
-                unit_cost=cost,
-                total_cost=alloc_qty * cost,
-                balance_before=remaining_balance_before,
-                balance_after=line_after,
-                lot=alloc_lot,
-                reason=reason or "",
-                movement_date=movement_date,
-                created_by=user,
-            )
-            remaining_balance_before = line_after
-
-            if alloc_lot is not None:
-                # decrementar lote con lock
-                locked = ProductLot.objects.select_for_update(of=("self",)).get(pk=alloc_lot.pk)
-                new_q = Decimal(str(locked.quantity or 0)) - alloc_qty
-                if new_q < 0 and not cls._allow_negative(company):
-                    raise InsufficientStockError(
-                        f"Lote {locked.lot_number} sin cantidad suficiente "
-                        f"(disp={locked.quantity}, req={alloc_qty})."
-                    )
-                locked.quantity = max(new_q, Decimal("0"))
-                locked.save(update_fields=["quantity", "updated_at"])
-
-            if alloc_serials:
-                LotSerialService.consume_serials(
-                    company=company,
-                    product=product,
-                    serial_codes=alloc_serials,
-                    warehouse=warehouse,
-                )
-            elif track_serials and alloc_qty > 0 and not alloc_serials:
-                # Auto-consume N series en stock (orden por serial)
-                LotSerialService.consume_serials_auto(
-                    company=company,
-                    product=product,
-                    variant=variant,
-                    warehouse=warehouse,
-                    quantity=int(alloc_qty),
-                    lot=alloc_lot,
-                )
-
-        balance.quantity_on_hand = after
-        balance.save(update_fields=["quantity_on_hand", "updated_at"])
-        cls._refresh_alerts(company, warehouse, product, variant, balance)
-
-    @classmethod
     def _refresh_alerts(cls, company, warehouse, product, variant, balance):
         """Genera/resuelve alertas de stock mínimo y agotado (spec 9.7)."""
         available = balance.quantity_available

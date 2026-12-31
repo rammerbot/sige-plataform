@@ -186,12 +186,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const hasPermission = useCallback(
     (code: string | string[]) => {
       if (user?.is_platform_admin) return true;
-      // demo/admin sin códigos aún: no bloquear de golpe
-      if (!permissionCodes.length) return true;
+      if (permissionCodes.includes("*")) return true;
+      // Dueño de la empresa seleccionada
+      const m = memberships.find(
+        (x) => String(x.company) === String(companyId) || String((x as { company_id?: string }).company_id) === String(companyId)
+      );
+      if (m && (m as { is_owner?: boolean }).is_owner) return true;
+      if (!permissionCodes.length) {
+        // Sin códigos cargados: no conceder manage sensibles
+        const need = Array.isArray(code) ? code : [code];
+        const sensitive = need.some((c) => c.endsWith(".manage") || c.includes("permissions"));
+        return !sensitive;
+      }
       const need = Array.isArray(code) ? code : [code];
       return need.some((c) => permissionCodes.includes(c) || permissionCodes.includes("*"));
     },
-    [permissionCodes, user]
+    [permissionCodes, user, memberships, companyId]
   );
 
   const value = useMemo(

@@ -12,29 +12,60 @@ from apps.core.models import TimeStampedModel, SoftDeleteModel, CompanyScopedMod
 
 
 class PaymentMethod(TimeStampedModel, SoftDeleteModel, CompanyScopedModel):
-    """Métodos de pago (efectivo, transferencia, tarjeta, crédito...). Spec §11.5."""
+    """Métodos de pago (efectivo, transferencia, tarjeta, crédito...). Spec §11.5 / §14.
+
+    Se asocian opcionalmente a una cuenta financiera de destino (caja, banco, billetera).
+    """
 
     class MethodType(models.TextChoices):
         CASH = "cash", "Efectivo"
         TRANSFER = "transfer", "Transferencia"
         CARD = "card", "Tarjeta"
+        MOBILE = "mobile", "Pago móvil"
+        ZELLE = "zelle", "Zelle"
         CREDIT = "credit", "Crédito cliente"
         OTHER = "other", "Otro"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    code = models.CharField(max_length=30)
-    name = models.CharField(max_length=120)
-    method_type = models.CharField(max_length=20, choices=MethodType.choices, default=MethodType.CASH)
-    currency = models.CharField(max_length=3, default="USD")
-    requires_reference = models.BooleanField(default=False)
+    code = models.CharField(max_length=30, verbose_name="Código")
+    name = models.CharField(max_length=120, verbose_name="Nombre")
+    method_type = models.CharField(
+        max_length=20, choices=MethodType.choices, default=MethodType.CASH, verbose_name="Tipo"
+    )
+    currency = models.CharField(max_length=3, default="USD", verbose_name="Moneda")
+    requires_reference = models.BooleanField(
+        default=False,
+        verbose_name="Requiere referencia",
+        help_text="Exige número de referencia / comprobante al registrar el pago.",
+    )
+    financial_account = models.ForeignKey(
+        "treasury.FinancialAccount",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="payment_methods",
+        verbose_name="Cuenta financiera destino",
+        help_text="Cuenta donde se deposita el cobro (caja, banco, billetera).",
+    )
+    description = models.CharField(max_length=255, blank=True, verbose_name="Descripción")
+    sort_order = models.PositiveSmallIntegerField(default=0, verbose_name="Orden")
+    is_default = models.BooleanField(
+        default=False,
+        verbose_name="Predeterminado",
+        help_text="Se preselecciona en POS/ventas cuando la moneda coincide.",
+    )
 
     class Meta:
         unique_together = [("company", "code")]
+        ordering = ["sort_order", "name"]
         verbose_name = "Método de pago"
         verbose_name_plural = "Métodos de pago"
+        indexes = [
+            models.Index(fields=["company", "is_active", "currency"]),
+        ]
 
     def __str__(self):
-        return self.name
+        return f"{self.name} ({self.currency})"
 
 
 class SalesOrder(TimeStampedModel, SoftDeleteModel, CompanyScopedModel):
@@ -135,7 +166,12 @@ class Sale(TimeStampedModel, SoftDeleteModel, CompanyScopedModel):
         "warehouses.Warehouse", on_delete=models.PROTECT, related_name="sales"
     )
     customer = models.ForeignKey(
-        "customers.Customer", on_delete=models.PROTECT, related_name="sales"
+        "customers.Customer",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="sales",
+        help_text="Opcional en ventas a consumidor final; obligatorio a crédito o factura personalizada.",
     )
     channel = models.ForeignKey(
         "catalog.SalesChannel", on_delete=models.SET_NULL, null=True, blank=True, related_name="sales"

@@ -69,7 +69,7 @@ function LoginForm() {
             <input
               type="email"
               className="w-full border border-gray-200 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#EF7522]/50"
-              placeholder="demo@sige.rammerbot.com"
+              placeholder="correo@empresa.com"
               {...register("email")}
             />
             {errors.email && (
@@ -100,7 +100,7 @@ function LoginForm() {
           </button>
         </form>
         <p className="text-xs text-center text-gray-400 mt-6">
-          Demo: demo@sige.rammerbot.com / Demo1234!
+          Entorno de desarrollo: use las credenciales generadas por seed_demo.
         </p>
       </div>
     </main>

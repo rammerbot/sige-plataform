@@ -35,3 +35,8 @@ REST_FRAMEWORK = {
         "login": os.environ.get("THROTTLE_LOGIN", "5/min"),
     },
 }
+
+
+# Demo / seed: nunca en producción
+SIGE_ALLOW_SEED = os.environ.get("SIGE_ALLOW_SEED", "false").lower() in ("1", "true", "yes")
+SIGE_DEMO_CREDENTIALS = False

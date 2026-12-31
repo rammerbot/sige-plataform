@@ -39,6 +39,13 @@ class Command(BaseCommand):
 
     @transaction.atomic
     def handle(self, *args, **options):
+        from django.conf import settings
+        if not getattr(settings, "DEBUG", False) and not getattr(settings, "SIGE_ALLOW_SEED", False):
+            self.stderr.write(self.style.ERROR(
+                "seed_demo bloqueado: DEBUG=False y SIGE_ALLOW_SEED no está activo."
+            ))
+            return
+
         from django.db import connection
         tables = connection.introspection.table_names()
         required = ["permissions_permission", "accounts_user", "tenants_tenant"]
@@ -70,11 +77,17 @@ class Command(BaseCommand):
             ("max_companies", "1", "Empresas máximas"),
             ("max_branches", "1", "Sucursales máximas"),
             ("max_users", "5", "Usuarios máximos"),
-            ("max_warehouses", "2", "Almacenes máximos"),
-            ("feature_pos", "false", "Punto de venta"),
+            ("max_warehouses", "1", "Almacenes máximos"),
+            ("max_cash_registers", "2", "Cajas máximas"),
+            ("feature_pos", "true", "Punto de venta"),
             ("feature_api", "false", "API de integración"),
+            ("feature_fiscal_invoicing", "false", "Facturación fiscal (FACT / control)"),
+            ("feature_non_fiscal_ticket", "true", "Comprobantes no fiscales (TICKET)"),
+            ("feature_credit_debit_notes", "false", "Notas de crédito y débito"),
+            ("feature_digital_emission", "false", "Emisión digital / proveedor fiscal"),
+            ("max_fiscal_docs_month", "0", "Tope mensual docs fiscales (0=sin uso fiscal)"),
         ]:
-            PlanFeature.objects.get_or_create(
+            PlanFeature.objects.update_or_create(
                 plan=plan_basic, key=key, defaults={"value": value, "description": desc}
             )
 
@@ -96,8 +109,14 @@ class Command(BaseCommand):
             ("max_warehouses", "20", "Almacenes máximos"),
             ("feature_pos", "true", "Punto de venta"),
             ("feature_api", "false", "API de integración"),
+            ("max_cash_registers", "20", "Cajas máximas"),
+            ("feature_fiscal_invoicing", "true", "Facturación fiscal (FACT / control)"),
+            ("feature_non_fiscal_ticket", "true", "Comprobantes no fiscales (TICKET)"),
+            ("feature_credit_debit_notes", "true", "Notas de crédito y débito"),
+            ("feature_digital_emission", "true", "Emisión digital / proveedor fiscal"),
+            ("max_fiscal_docs_month", "2000", "Tope mensual docs fiscales"),
         ]:
-            PlanFeature.objects.get_or_create(
+            PlanFeature.objects.update_or_create(
                 plan=plan_pro, key=key, defaults={"value": value, "description": desc}
             )
 
@@ -117,11 +136,17 @@ class Command(BaseCommand):
             ("max_branches", "100", "Sucursales máximas"),
             ("max_users", "200", "Usuarios máximos"),
             ("max_warehouses", "200", "Almacenes máximos"),
+            ("max_cash_registers", "200", "Cajas máximas"),
             ("feature_pos", "true", "Punto de venta"),
             ("feature_api", "true", "API de integración"),
             ("feature_production", "true", "Módulo de producción"),
+            ("feature_fiscal_invoicing", "true", "Facturación fiscal (FACT / control)"),
+            ("feature_non_fiscal_ticket", "true", "Comprobantes no fiscales (TICKET)"),
+            ("feature_credit_debit_notes", "true", "Notas de crédito y débito"),
+            ("feature_digital_emission", "true", "Emisión digital / proveedor fiscal"),
+            ("max_fiscal_docs_month", "0", "Tope mensual docs fiscales (0=ilimitado)"),
         ]:
-            PlanFeature.objects.get_or_create(
+            PlanFeature.objects.update_or_create(
                 plan=plan_ent, key=key, defaults={"value": value, "description": desc}
             )
 
@@ -137,14 +162,23 @@ class Command(BaseCommand):
                 "default_currency": "VES",
             },
         )
-        if created:
-            Subscription.objects.create(
-                tenant=tenant,
-                plan=plan_pro,
-                status=Subscription.STATUS_ACTIVE,
-                billing_cycle=Subscription.BILLING_MONTHLY,
-                starts_at=dj_timezone.now(),
-            )
+        # Garantizar exactamente una suscripción activa al plan profesional (demo)
+        from django.utils import timezone as _tz
+        Subscription.objects.filter(tenant=tenant).exclude(
+            status=Subscription.STATUS_CANCELLED
+        ).update(
+            status=Subscription.STATUS_CANCELLED,
+            is_active=False,
+            cancelled_at=_tz.now(),
+        )
+        Subscription.objects.create(
+            tenant=tenant,
+            plan=plan_pro,
+            status=Subscription.STATUS_ACTIVE,
+            billing_cycle=Subscription.BILLING_MONTHLY,
+            starts_at=_tz.now(),
+            is_active=True,
+        )
 
         company, _ = Company.objects.get_or_create(
             tenant=tenant,
@@ -220,6 +254,20 @@ class Command(BaseCommand):
             company=company,
             defaults={"role": role, "is_owner": True},
         )
+        # Rol cajero: ventas/caja sin gestionar catálogo
+        cashier_role, _ = Role.objects.get_or_create(
+            tenant=tenant,
+            company=company,
+            code="cashier",
+            defaults={"name": "Cajero", "description": "POS y ventas sin gestión de catálogo"},
+        )
+        cashier_codes = {
+            "sales.view", "sales.create", "pos.access", "customers.view",
+            "inventory.view", "catalog.view", "cash.open", "cash.close",
+        }
+        for perm in Permission.objects.filter(code__in=cashier_codes):
+            RolePermission.objects.get_or_create(role=cashier_role, permission=perm)
+
 
         # Platform admin
         admin, created = User.objects.get_or_create(
@@ -400,22 +448,10 @@ class Command(BaseCommand):
                 "method_type": PaymentMethod.MethodType.CREDIT, "currency": "USD",
             },
         )
-        # Compatibilidad con código CASH/TRANSFER antiguos
-        PaymentMethod.objects.get_or_create(
-            company=company, code="CASH",
-            defaults={
-                "tenant": tenant, "name": "Efectivo USD",
-                "method_type": PaymentMethod.MethodType.CASH, "currency": "USD",
-            },
-        )
-        PaymentMethod.objects.get_or_create(
-            company=company, code="TRANSFER",
-            defaults={
-                "tenant": tenant, "name": "Transferencia",
-                "method_type": PaymentMethod.MethodType.TRANSFER,
-                "currency": "VES", "requires_reference": True,
-            },
-        )
+        # Desactivar códigos genéricos antiguos que duplican CASH-USD / TRANSFER-*
+        PaymentMethod.objects.filter(
+            company=company, code__in=["CASH", "TRANSFER"]
+        ).update(is_active=False)
         CommissionRule.objects.get_or_create(
             company=company, name="General 2%",
             defaults={"tenant": tenant, "percent": Decimal("2.00")},
@@ -538,6 +574,9 @@ class Command(BaseCommand):
             pass
 
         self.stdout.write(self.style.SUCCESS("Demo listo."))
+        self.stdout.write(self.style.WARNING(
+            "⚠ SOLO DESARROLLO: estas credenciales NO deben usarse en producción ni publicarse."
+        ))
         self.stdout.write("  Usuario demo: demo@sige.rammerbot.com / Demo1234!")
         self.stdout.write("  Admin plataforma: admin@rammerbot.com / Admin1234!")
         self.stdout.write(f"  Tenant: {tenant.slug} ({tenant.id})")

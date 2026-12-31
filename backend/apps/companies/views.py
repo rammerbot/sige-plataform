@@ -21,6 +21,9 @@ class CompanyViewSet(viewsets.ModelViewSet):
 
     serializer_class = CompanySerializer
     def get_permissions(self):
+        # Perfil comercial/fiscal de la empresa: miembro del tenant
+        if self.action in ("profile", "company_settings"):
+            return [IsAuthenticatedAndActive(), IsTenantMember()]
         if self.action in ("create", "update", "partial_update", "destroy"):
             return [IsAuthenticatedAndActive(), IsPlatformAdmin()]
         return [IsAuthenticatedAndActive(), IsTenantMember()]
@@ -47,6 +50,52 @@ class CompanyViewSet(viewsets.ModelViewSet):
         )
         return qs.filter(Q(id__in=company_ids) | Q(tenant_id__in=tenant_ids))
 
+
+    def perform_create(self, serializer):
+        from apps.subscriptions.plan_enforcement import PlanEnforcementService
+        from rest_framework.exceptions import ValidationError as DRFValidationError
+        from django.core.exceptions import ValidationError as DjangoValidationError
+        tenant = serializer.validated_data.get("tenant") or getattr(self.request, "tenant", None)
+        if not tenant:
+            raise DRFValidationError({"tenant": "Se requiere tenant para crear la empresa."})
+        try:
+            PlanEnforcementService.assert_can_create_company(tenant)
+        except DjangoValidationError as e:
+            raise DRFValidationError(e.messages if hasattr(e, "messages") else str(e))
+        serializer.save(created_by=self.request.user)
+
+
+    @action(detail=True, methods=["get", "patch"], url_path="profile")
+    def profile(self, request, id=None):
+        """
+        Datos de identidad de la empresa (cintillo + fiscal).
+        Editable por miembros del tenant; no permite cambiar tenant ni código interno libremente.
+        """
+        company = self.get_object()
+        if request.method == "GET":
+            return Response(CompanySerializer(company).data)
+
+        allowed = {
+            "trade_name",
+            "legal_name",
+            "tax_id",
+            "taxpayer_type",
+            "economic_activity",
+            "address",
+            "state",
+            "municipality",
+            "city",
+            "phone",
+            "email",
+            "functional_currency",
+            "timezone",
+        }
+        payload = {k: v for k, v in request.data.items() if k in allowed}
+        ser = CompanySerializer(company, data=payload, partial=True)
+        ser.is_valid(raise_exception=True)
+        ser.save(updated_by=request.user)
+        return Response(CompanySerializer(company).data)
+
     @action(detail=True, methods=["get", "patch"], url_path="settings")
     def company_settings(self, request, id=None):
         """
@@ -56,11 +105,31 @@ class CompanyViewSet(viewsets.ModelViewSet):
         company = self.get_object()
         company_settings, _ = CompanySettings.objects.get_or_create(
             company=company,
-            defaults={"tenant": company.tenant},
         )
         if request.method == "GET":
             return Response(CompanySettingsSerializer(company_settings).data)
-        ser = CompanySettingsSerializer(company_settings, data=request.data, partial=True)
+
+        data = dict(request.data)
+        # Plan Básico: no activar fiscal_enabled
+        try:
+            from apps.subscriptions.plan_enforcement import PlanEnforcementService
+            tenant = company.tenant
+            lim = PlanEnforcementService.get_limits(tenant)
+            if not lim.allow_fiscal_invoicing and data.get("fiscal_enabled") in (True, "true", "1", 1):
+                from rest_framework.exceptions import ValidationError
+                raise ValidationError(
+                    "Su plan no incluye facturación fiscal. "
+                    "Actualice al plan Profesional para habilitarla."
+                )
+            if not lim.allow_fiscal_invoicing:
+                data["fiscal_enabled"] = False
+        except Exception as e:
+            from rest_framework.exceptions import ValidationError
+            if isinstance(e, ValidationError):
+                raise
+            pass
+
+        ser = CompanySettingsSerializer(company_settings, data=data, partial=True)
         ser.is_valid(raise_exception=True)
         ser.save()
         return Response(CompanySettingsSerializer(company_settings).data)

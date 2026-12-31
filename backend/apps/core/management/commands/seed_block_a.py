@@ -207,11 +207,28 @@ class Command(BaseCommand):
         )
 
         # Métodos de pago
-        for code, name in [("CASH", "Efectivo"), ("TRANSFER", "Transferencia"), ("ZELLE", "Zelle")]:
+        # Métodos de pago con moneda explícita (sin genéricos duplicados)
+        for code, name, mtype, cur in [
+            ("CASH-USD", "Efectivo USD", "cash", "USD"),
+            ("CASH-VES", "Efectivo Bs", "cash", "VES"),
+            ("TRANSFER-USD", "Transferencia USD", "transfer", "USD"),
+            ("TRANSFER-VES", "Transferencia Bs", "transfer", "VES"),
+            ("ZELLE", "Zelle", "transfer", "USD"),
+        ]:
             PaymentMethod.objects.get_or_create(
-                company=company, code=code,
-                defaults={"tenant": tenant, "name": name, "is_active": True},
+                company=company,
+                code=code,
+                defaults={
+                    "tenant": tenant,
+                    "name": name,
+                    "method_type": mtype,
+                    "currency": cur,
+                    "is_active": True,
+                },
             )
+        PaymentMethod.objects.filter(
+            company=company, code__in=["CASH", "TRANSFER"]
+        ).update(is_active=False)
 
         # Canal POS
         SalesChannel.objects.get_or_create(

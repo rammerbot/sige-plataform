@@ -25,6 +25,7 @@ from django.core.exceptions import ValidationError
 
 from apps.inventory.models import StockDocument, StockDocumentLine, StockBalance
 from apps.inventory.services import InventoryService, InsufficientStockError
+from apps.sales.payment_service import PaymentService
 from apps.sales.models import (
     Sale,
     SaleLine,
@@ -59,9 +60,19 @@ class SalesService:
 
     @staticmethod
     def _check_credit(customer, amount_on_credit):
-        """Verifica límite de crédito y bloqueos (Spec §6.4)."""
-        if amount_on_credit <= 0:
+        """
+        Verifica límite de crédito y bloqueos (Spec §6.4).
+        Solo aplica si queda saldo a crédito (amount_due > 0).
+        Contado total (amount_due ≈ 0) no consulta límite.
+        """
+        amount_on_credit = Decimal(str(amount_on_credit or 0))
+        if amount_on_credit <= Decimal("0.009"):
             return
+        if customer is None:
+            raise ValidationError(
+                "La venta tiene saldo pendiente y no tiene cliente; "
+                "no se puede dejar a crédito."
+            )
         if getattr(customer, "credit_blocked", False):
             raise ValidationError("El crédito del cliente está bloqueado.")
         pending = (
@@ -74,7 +85,14 @@ class SalesService:
             .aggregate(s=Sum("amount_due"))["s"]
             or Decimal("0")
         )
+        pending = Decimal(str(pending))
         limit = Decimal(str(getattr(customer, "credit_limit", 0) or 0))
+        # Límite 0 = sin crédito permitido
+        if limit <= 0:
+            raise ValidationError(
+                "Este cliente no tiene crédito habilitado (límite = 0). "
+                "Cobra el total de contado o asigna un límite de crédito en el expediente del cliente."
+            )
         if pending + amount_on_credit > limit:
             raise ValidationError(
                 f"Límite de crédito excedido. Límite={limit}, "
@@ -192,7 +210,24 @@ class SalesService:
         if not sale.lines.exists():
             raise ValidationError("La venta no tiene líneas.")
         if not sale.warehouse_id:
-            raise ValidationError("La venta debe tener un almacén asignado.")
+            from apps.warehouses.models import Warehouse
+            qs = Warehouse.objects.filter(company=sale.company, is_active=True)
+            if sale.branch_id:
+                wh = qs.filter(branch_id=sale.branch_id, is_default=True).first() or qs.filter(
+                    branch_id=sale.branch_id
+                ).first()
+            else:
+                wh = None
+            if not wh:
+                wh = qs.filter(is_default=True).first() or qs.first()
+            if not wh:
+                raise ValidationError(
+                    "La venta debe tener un almacén asignado. Configure almacenes en la empresa."
+                )
+            sale.warehouse = wh
+            if not sale.branch_id:
+                sale.branch = wh.branch
+            sale.save(update_fields=["warehouse", "branch", "updated_at"])
 
         # Validar stock antes de cualquier side-effect
         cls._validate_stock_availability(sale)
@@ -239,13 +274,16 @@ class SalesService:
         except Exception:
             settings = None
 
-        if settings and getattr(settings, "require_cash_session_on_sale", False):
-            if not sale.cash_session_id:
-                raise ValidationError(
-                    "Esta empresa exige una sesión de caja abierta para confirmar la venta."
-                )
-            if sale.cash_session.status != sale.cash_session.Status.OPEN:
-                raise ValidationError("La sesión de caja no está abierta.")
+        # Política operativa: toda venta requiere caja abierta (flujo POS / control de efectivo).
+        if not sale.cash_session_id:
+            raise ValidationError(
+                "Debes seleccionar una sesión de caja abierta antes de confirmar la venta. "
+                "Abre caja en el módulo Caja."
+            )
+        if sale.cash_session.status != sale.cash_session.Status.OPEN:
+            raise ValidationError(
+                "La sesión de caja seleccionada no está abierta. Abre caja o elige otra sesión."
+            )
 
         max_disc = Decimal("100")
         if settings and getattr(settings, "max_line_discount_percent", None) is not None:
@@ -469,108 +507,20 @@ class SalesService:
 
     @classmethod
     @transaction.atomic
-    def register_payment(
-        cls,
-        sale: Sale,
-        payment_method: PaymentMethod,
-        amount,
-        currency=None,
-        reference="",
-        change_amount=0,
-        user=None,
-    ):
-        """
-        Registra un pago (parcial o total) sobre una venta confirmada.
-        Actualiza amount_paid / amount_due / payment_status,
-        genera movimiento de caja si hay sesión abierta,
-        y aplica el abono a la CxC si existe.
-        """
-        sale = Sale.objects.select_for_update(of=("self",)).get(pk=sale.pk)
-
-        if sale.status not in (
-            Sale.Status.DRAFT,
-            Sale.Status.CONFIRMED,
-            Sale.Status.PARTIALLY_RETURNED,
-        ):
-            raise ValidationError(
-                "Solo se registran pagos en ventas en borrador o confirmadas."
-            )
-
-        amount = Decimal(str(amount))
-        if amount <= 0:
-            raise ValidationError("El monto del pago debe ser mayor que cero.")
-
-        payment = SalePayment.objects.create(
-            company=sale.company,
-            tenant=sale.tenant,
+    @classmethod
+    @transaction.atomic
+    def register_payment(cls, sale, payment_method, amount, currency=None, reference="", change_amount=0, user=None):
+        """Delegado a PaymentService."""
+        return PaymentService.register_payment(
             sale=sale,
             payment_method=payment_method,
             amount=amount,
-            currency=currency or sale.currency,
-            reference=reference or "",
-            change_amount=Decimal(str(change_amount or 0)),
-            created_by=user,
+            currency=currency,
+            reference=reference,
+            change_amount=change_amount,
+            user=user,
         )
 
-        sale.amount_paid = (sale.amount_paid or Decimal("0")) + amount
-        # En borrador el total puede aún no estar recalculado; amount_due definitivo en confirm_sale
-        if sale.total and sale.total > 0:
-            sale.amount_due = max(sale.total - sale.amount_paid, Decimal("0"))
-            if sale.amount_due <= 0:
-                sale.payment_status = Sale.PaymentStatus.PAID
-            else:
-                sale.payment_status = Sale.PaymentStatus.PARTIAL
-        else:
-            sale.payment_status = Sale.PaymentStatus.PARTIAL
-        sale.save(update_fields=[
-            "amount_paid", "amount_due", "payment_status", "updated_at"
-        ])
-
-        # Movimientos de caja y CxC solo si la venta ya está confirmada.
-        # En borrador los pagos quedan registrados y se consolidan en confirm_sale.
-        if sale.status in (Sale.Status.CONFIRMED, Sale.Status.PARTIALLY_RETURNED):
-            if sale.cash_session_id:
-                try:
-                    session = sale.cash_session
-                    if session.status == session.Status.OPEN:
-                        from apps.cash_registers.services import CashRegisterService
-                        from apps.cash_registers.models import CashMovement
-                        is_cash = cls._is_cash_method(payment_method)
-                        CashRegisterService.add_movement(
-                            session=session,
-                            movement_type=(
-                                CashMovement.MovementType.SALE_CASH
-                                if is_cash
-                                else CashMovement.MovementType.SALE_OTHER
-                            ),
-                            amount=amount,
-                            user=user,
-                            reference=sale.number,
-                            notes=f"Abono venta {sale.number}",
-                            affects_cash=is_cash,
-                        )
-                except Exception:
-                    pass
-
-            try:
-                from apps.receivables.models import AccountReceivable
-                from apps.receivables.services import ReceivableService
-                ar = AccountReceivable.objects.filter(sale=sale).exclude(
-                    status__in=["paid", "written_off", "PAID", "WRITTEN_OFF"]
-                ).first()
-                if ar and ar.balance > 0:
-                    ReceivableService.apply_payment(
-                        receivable=ar,
-                        amount=min(amount, ar.balance),
-                        currency=currency or sale.currency,
-                        payment_method=payment_method,
-                        reference=reference or sale.number,
-                        user=user,
-                    )
-            except Exception:
-                pass
-
-        return payment
 
     @classmethod
     @transaction.atomic

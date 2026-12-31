@@ -23,6 +23,34 @@ Estas reglas son **obligatorias** y deben cumplirse en todos los módulos.
 | **RB-017** | Suscripciones: las restricciones del plan no comprometen la integridad ni la conservación de los datos históricos. |
 | **RB-018** | Fechas: se almacenan fechas y horas con política coherente de zona horaria, conservando la zona operativa de cada empresa. |
 
+
+## Estado de implementación de reglas (v0.22.66.1)
+
+| Código | Regla | Estado | Notas |
+|--------|-------|--------|-------|
+| RB-001 | Aislamiento multiempresa | **Implementado** | Middleware + queryset scoping + tests `test_isolation`. Mejorable con RLS activo. |
+| RB-002 | Integridad / transacciones atómicas | **Implementado** | Servicios de venta/compra/inventario usan `transaction.atomic`. |
+| RB-003 | Existencias insuficientes | **Implementado** | `InsufficientStockError` en inventario/ventas. |
+| RB-004 | Historial de operaciones | **Implementado** | Kardex / movimientos inmutables confirmados. |
+| RB-005 | Inmutabilidad fiscal/financiera | **Implementado** | Documentos `issued` no editables; correcciones vía NC/ND. |
+| RB-006 | Correcciones por reverso | **Implementado** | NC, devoluciones, ajustes documentados. |
+| RB-007 | Multimoneda + tasa histórica | **Implementado** | Campos de moneda/tasa en ventas, fiscal, finanzas. |
+| RB-008 | Costo histórico en venta | **Implementado** | Costo capturado en línea de venta. |
+| RB-009 | Sucursal en movimientos | **Implementado** | Branch en documentos operativos. |
+| RB-010 | Permisos en servidor | **Implementado (parcial)** | `StrictPermission` + códigos; algunas vistas legacy aún no declaran `required_permissions`. |
+| RB-011 | Pagos sin duplicidad | **Implementado (parcial)** | Flujos CxC/CxP; falta idempotency-key generalizada. |
+| RB-012 | Transferencias ≠ compra/venta | **Implementado** | Tipos de documento de stock distintos. |
+| RB-013 | Auditoría de operaciones críticas | **Implementado** | App `audit` + decorador `audit_access`. |
+| RB-014 | Separación ejecutor/aprobador | **Parcial** | Presente en OC y algunos ajustes; no en todos los flujos sensibles. |
+| RB-015 | Idempotencia | **Parcial** | No hay middleware global de idempotency-key. |
+| RB-016 | Numeración segura | **Implementado (parcial)** | Series fiscales; reforzar locks bajo concurrencia alta. |
+| RB-017 | Suscripciones sin borrar datos | **Implementado** | Soft-delete / status suspended; datos conservados. |
+| RB-018 | Zona horaria coherente | **Implementado** | `TIME_ZONE=America/Caracas`, `USE_TZ=True`. |
+
+**Prioridad de cierre de gaps:** RB-010 (cobertura total de vistas), RB-014, RB-015, RB-016 bajo carga.
+
+---
+
 ## Consideraciones de desarrollo (obligatorias)
 
 1. No desarrollar módulos aislados sin integración.
@@ -69,20 +97,35 @@ El PDF de cada documento fiscal (`GET /api/v1/invoicing/documents/{id}/pdf/`) in
 
 | Campo | Valor |
 |-------|-------|
-| **Versión API** | `0.16.2` |
-| **Fase / bloque** | V5.1 – Fiscal legal (PDF contable, NC/ND, dual moneda) |
-| **Fecha doc.** | 2026-12-25 |
+| **Versión** | `0.22.66.1` |
+| **Versión API** | `0.22.66` |
+| **Fase / bloque** | V10 – Estabilización (núcleo operativo completo) |
+| **Fecha** | 2026-12-27 |
 | **Stack** | Django 5.1 + DRF · Next.js 14 · PostgreSQL · Redis · Celery · Docker |
 
-### Bloques cerrados (operativos)
+### Bloques operativos (cerrados en esta versión)
 
-| Bloque | Alcance UI |
-|--------|------------|
+| Bloque | Alcance |
+|--------|---------|
 | V1 | POS / ventas (USD+Bs, multipago, caja, devoluciones, ticket) |
 | V2 | Proveedores, OC, recepción→stock, factura proveedor, CxP |
 | V3 | Existencias, kardex, transferencias, conteo físico, alertas |
 | V4 | Caja, CxC, gastos, tesorería, CxP |
-| **V5** | Documentos fiscales desde venta, emisión, NC, PDF, series, impuestos |
+| V5 | Documentos fiscales desde venta, emisión, NC, PDF, series, impuestos |
+| V6–V9 | Producción (BOM), notificaciones, marketing, imports, integraciones |
+| **V10** | Comisiones, config empresa, menú por permisos, estabilización |
+
+### Credenciales de desarrollo
+
+No se publican contraseñas en la documentación. En entorno local:
+
+```bash
+docker compose exec backend python manage.py seed_demo
+```
+
+El comando imprime las credenciales de demo y del administrador de plataforma. **Nunca** reutilizar esas cuentas en producción.
+
+
 
 ### Ejecución local
 
@@ -96,8 +139,8 @@ docker compose exec backend python manage.py seed_demo
 # Docs  http://localhost:8000/api/docs/
 ```
 
-**Demo:** `demo@sige.rammerbot.com` / `Demo1234!`  
-**Admin:** `admin@rammerbot.com` / `Admin1234!`
+**Desarrollo:** ejecutar `python manage.py seed_demo` (credenciales impresas en consola).  
+**Admin plataforma:** solo disponible tras `seed_demo` en entorno local (no usar en producción).
 
 ### Dual moneda (USD + Bs)
 

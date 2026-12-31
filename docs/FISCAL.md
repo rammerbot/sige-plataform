@@ -110,20 +110,35 @@ El PDF de cada documento fiscal (`GET /api/v1/invoicing/documents/{id}/pdf/`) in
 
 | Campo | Valor |
 |-------|-------|
-| **Versión API** | `0.16.2` |
-| **Fase / bloque** | V5.1 – Fiscal legal (PDF contable, NC/ND, dual moneda) |
-| **Fecha doc.** | 2026-12-25 |
+| **Versión** | `0.22.66.1` |
+| **Versión API** | `0.22.66` |
+| **Fase / bloque** | V10 – Estabilización (núcleo operativo completo) |
+| **Fecha** | 2026-12-27 |
 | **Stack** | Django 5.1 + DRF · Next.js 14 · PostgreSQL · Redis · Celery · Docker |
 
-### Bloques cerrados (operativos)
+### Bloques operativos (cerrados en esta versión)
 
-| Bloque | Alcance UI |
-|--------|------------|
+| Bloque | Alcance |
+|--------|---------|
 | V1 | POS / ventas (USD+Bs, multipago, caja, devoluciones, ticket) |
 | V2 | Proveedores, OC, recepción→stock, factura proveedor, CxP |
 | V3 | Existencias, kardex, transferencias, conteo físico, alertas |
 | V4 | Caja, CxC, gastos, tesorería, CxP |
-| **V5** | Documentos fiscales desde venta, emisión, NC, PDF, series, impuestos |
+| V5 | Documentos fiscales desde venta, emisión, NC, PDF, series, impuestos |
+| V6–V9 | Producción (BOM), notificaciones, marketing, imports, integraciones |
+| **V10** | Comisiones, config empresa, menú por permisos, estabilización |
+
+### Credenciales de desarrollo
+
+No se publican contraseñas en la documentación. En entorno local:
+
+```bash
+docker compose exec backend python manage.py seed_demo
+```
+
+El comando imprime las credenciales de demo y del administrador de plataforma. **Nunca** reutilizar esas cuentas en producción.
+
+
 
 ### Ejecución local
 
@@ -137,8 +152,8 @@ docker compose exec backend python manage.py seed_demo
 # Docs  http://localhost:8000/api/docs/
 ```
 
-**Demo:** `demo@sige.rammerbot.com` / `Demo1234!`  
-**Admin:** `admin@rammerbot.com` / `Admin1234!`
+**Desarrollo:** ejecutar `python manage.py seed_demo` (credenciales impresas en consola).  
+**Admin plataforma:** solo disponible tras `seed_demo` en entorno local (no usar en producción).
 
 ### Dual moneda (USD + Bs)
 
@@ -160,3 +175,38 @@ docker compose exec backend python manage.py seed_demo
 - `GET /invoicing/series/` · `GET /invoicing/providers/`  
 - `GET /taxes/taxes/` · `GET /taxes/tax-rates/` · `GET /taxes/fiscal-categories/`
 
+
+
+## Requisitos SENIAT (Providencia SNAT/2024/000102 y SNAT/2026/00093)
+
+Toda factura debe contener como mínimo:
+
+1. Denominación «FACTURA»
+2. Numeración consecutiva y única
+3. Número de control (formato XX-NNNNNNNN, identificador de 2 dígitos + secuencial de 8)
+4. Datos del emisor: razón social, domicilio fiscal, RIF
+5. Fecha y hora de emisión
+6. Datos del adquirente: nombre/razón social y RIF (o cédula si persona natural)
+7. Descripción de bienes/servicios con cantidad y monto (exentos marcados con (E))
+8. Base imponible y IVA discriminados por alícuota
+9. Total
+10. Si es en divisas: equivalente en Bs + tipo de cambio
+11. Rango de números de control asignados («desde el N° ... hasta el N° ...»)
+12. Datos de la imprenta digital autorizada (razón social, RIF, providencia, fecha)
+
+### Configuración por empresa
+
+En **Configuración de empresa** se registran:
+
+- `imprenta_name`: razón social de la imprenta digital
+- `imprenta_tax_id`: RIF de la imprenta
+- `imprenta_authorization`: nomenclatura y fecha de la Providencia
+- `control_assignment_date`: fecha de asignación del rango
+
+En **Series documentales** se configura:
+
+- `control_identifier`: identificador de 2 dígitos (ej. 00)
+- `control_number_from` / `control_number_to`: rango asignado
+- `control_number_next`: siguiente número a asignar
+
+El número de control se genera automáticamente al emitir con formato `XX-NNNNNNNN`.

@@ -1,3 +1,6 @@
+import logging
+logger = logging.getLogger(__name__)
+
 """
 Resuelve tenant/company/branch desde cabeceras tras autenticación DRF.
 El middleware de Django corre ANTES de JWT/force_authenticate; por eso
@@ -44,7 +47,7 @@ def resolve_tenant_context(request):
                 request.tenant = tenant
                 set_current_tenant(tenant)
             except (Tenant.DoesNotExist, ValueError, TypeError):
-                pass
+                logger.debug("tenant_resolve skip", exc_info=False)
         if company_id:
             try:
                 company = Company.objects.select_related("tenant").get(
@@ -55,7 +58,7 @@ def resolve_tenant_context(request):
                 set_current_company(company)
                 set_current_tenant(company.tenant)
             except (Company.DoesNotExist, ValueError, TypeError):
-                pass
+                logger.debug("tenant_resolve skip", exc_info=False)
         if branch_id:
             try:
                 branch = Branch.objects.select_related("company", "tenant").get(
@@ -68,7 +71,7 @@ def resolve_tenant_context(request):
                 set_current_company(branch.company)
                 set_current_tenant(branch.tenant)
             except (Branch.DoesNotExist, ValueError, TypeError):
-                pass
+                logger.debug("tenant_resolve skip", exc_info=False)
         return
 
     memberships = UserMembership.objects.filter(
@@ -126,4 +129,4 @@ def resolve_tenant_context(request):
             request.branch = branch
             set_current_branch(branch)
         except (Branch.DoesNotExist, ValueError, TypeError):
-            pass
+            logger.debug("tenant_resolve skip", exc_info=False)

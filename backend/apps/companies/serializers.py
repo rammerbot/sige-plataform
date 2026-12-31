@@ -10,6 +10,7 @@ class CompanySettingsSerializer(serializers.ModelSerializer):
             "allow_negative_stock", "cost_method", "require_customer_on_sale",
             "require_cash_session_on_sale", "max_line_discount_percent",
             "default_sales_channel", "fiscal_enabled", "default_tax_rate", "extra",
+            "imprenta_name", "imprenta_tax_id", "imprenta_authorization", "control_assignment_date",
         ]
 
 
@@ -32,4 +33,4 @@ class CompanySerializer(serializers.ModelSerializer):
             "functional_currency", "timezone", "is_active",
             "created_at", "settings", "branches",
         ]
-        read_only_fields = ["id", "tenant", "created_at"]
+        read_only_fields = ["id", "created_at"]  # tenant escribible en alta (platform)

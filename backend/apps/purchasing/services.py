@@ -25,6 +25,7 @@ from apps.purchasing.models import (
     GoodsReceipt,
     GoodsReceiptLine,
     SupplierInvoice,
+    SupplierInvoiceLine,
     PurchaseCostAllocation,
 )
 from apps.inventory.models import StockDocument, StockDocumentLine
@@ -663,3 +664,238 @@ class PurchasingService:
         order.updated_by = user
         order.save(update_fields=["status", "updated_by", "updated_at"])
         return order
+
+    # ------------------------------------------------------------------
+    # Registro integral de factura de compra (stock + CxP + documento)
+    # ------------------------------------------------------------------
+
+    @classmethod
+    @transaction.atomic
+    def register_purchase_invoice(cls, company, user, data: dict):
+        """
+        Crea de forma atómica:
+          1. Orden de compra (aprobada)
+          2. Recepción confirmada → kardex / stock
+          3. Factura de proveedor con líneas e IVA
+          4. Posteo → cuenta por pagar (si es crédito/pendiente)
+
+        data keys:
+          supplier_id, number, control_number, issue_date, due_date,
+          branch_id, warehouse_id, currency, exchange_rate,
+          payment_status (credit|cash|pending), notes,
+          lines: [{product_id, quantity, unit_cost, tax_rate, description?}]
+        """
+        from apps.suppliers.models import Supplier
+        from apps.warehouses.models import Warehouse
+        from apps.branches.models import Branch
+        from apps.catalog.models import Product
+
+        supplier_id = data.get("supplier_id") or data.get("supplier")
+        warehouse_id = data.get("warehouse_id") or data.get("warehouse")
+        branch_id = data.get("branch_id") or data.get("branch")
+        number = (data.get("number") or "").strip()
+        control_number = (data.get("control_number") or "").strip()
+        lines_data = data.get("lines") or []
+
+        if not supplier_id:
+            raise ValidationError({"supplier": "Proveedor obligatorio."})
+        if not warehouse_id:
+            raise ValidationError({"warehouse": "Almacén obligatorio."})
+        if not number:
+            raise ValidationError({"number": "Número de factura obligatorio."})
+        if not lines_data:
+            raise ValidationError({"lines": "Debe incluir al menos una línea."})
+
+        supplier = Supplier.objects.get(pk=supplier_id, company=company)
+        warehouse = Warehouse.objects.select_related("branch").get(
+            pk=warehouse_id, company=company
+        )
+        if branch_id:
+            branch = Branch.objects.get(pk=branch_id, company=company)
+        else:
+            branch = warehouse.branch
+
+        issue_date = data.get("issue_date") or timezone.localdate()
+        if isinstance(issue_date, str):
+            from datetime import date as date_cls
+            issue_date = date_cls.fromisoformat(issue_date[:10])
+
+        due_date = data.get("due_date")
+        if isinstance(due_date, str) and due_date:
+            from datetime import date as date_cls
+            due_date = date_cls.fromisoformat(due_date[:10])
+        elif not due_date:
+            due_date = issue_date + timedelta(days=int(data.get("credit_days") or 0))
+
+        currency = (data.get("currency") or "USD").upper()[:3]
+        exchange_rate = Decimal(str(data.get("exchange_rate") or "1"))
+        if exchange_rate <= 0:
+            exchange_rate = Decimal("1")
+
+        payment_status = data.get("payment_status") or SupplierInvoice.PAYMENT_PENDING
+        if payment_status not in (
+            SupplierInvoice.PAYMENT_CASH,
+            SupplierInvoice.PAYMENT_CREDIT,
+            SupplierInvoice.PAYMENT_PENDING,
+            SupplierInvoice.PAYMENT_PARTIAL,
+        ):
+            payment_status = SupplierInvoice.PAYMENT_PENDING
+
+        # Duplicado factura proveedor
+        if SupplierInvoice.objects.filter(
+            company=company, supplier=supplier, number=number, is_active=True
+        ).exists():
+            raise ValidationError(
+                {"number": f"Ya existe la factura {number} para este proveedor."}
+            )
+
+        # --- Totales ---
+        subtotal = Decimal("0")
+        tax_total = Decimal("0")
+        parsed_lines = []
+        for raw in lines_data:
+            product_id = raw.get("product_id") or raw.get("product")
+            if not product_id:
+                raise ValidationError({"lines": "Cada línea requiere producto."})
+            product = Product.objects.get(pk=product_id, company=company)
+            qty = Decimal(str(raw.get("quantity") or 0))
+            cost = Decimal(str(raw.get("unit_cost") or 0))
+            rate = Decimal(str(raw.get("tax_rate") if raw.get("tax_rate") is not None else product.tax_rate or 16))
+            if qty <= 0:
+                raise ValidationError({"lines": f"Cantidad inválida para {product.sku}."})
+            if cost < 0:
+                raise ValidationError({"lines": f"Costo inválido para {product.sku}."})
+            line_sub = (qty * cost).quantize(Decimal("0.000001"))
+            line_tax = (line_sub * rate / Decimal("100")).quantize(Decimal("0.000001"))
+            subtotal += line_sub
+            tax_total += line_tax
+            parsed_lines.append(
+                {
+                    "product": product,
+                    "quantity": qty,
+                    "unit_cost": cost,
+                    "tax_rate": rate,
+                    "line_subtotal": line_sub,
+                    "tax_amount": line_tax,
+                    "line_total": line_sub + line_tax,
+                    "description": (raw.get("description") or product.name or "")[:255],
+                }
+            )
+
+        total = subtotal + tax_total
+        notes = (data.get("notes") or "").strip()
+
+        # 1) OC
+        po = PurchaseOrder.objects.create(
+            tenant=company.tenant,
+            company=company,
+            number=f"OC-{uuid.uuid4().hex[:10].upper()}",
+            status=PurchaseOrder.STATUS_APPROVED,
+            branch=branch,
+            warehouse=warehouse,
+            supplier=supplier,
+            order_date=issue_date,
+            currency=currency,
+            exchange_rate=exchange_rate,
+            notes=f"Generada desde factura {number}" + (f" / {notes}" if notes else ""),
+            requested_by=user,
+            created_by=user,
+            subtotal=subtotal,
+            tax_total=tax_total,
+            total=total,
+        )
+        po_lines = []
+        for pl in parsed_lines:
+            pol = PurchaseOrderLine.objects.create(
+                tenant=company.tenant,
+                company=company,
+                purchase_order=po,
+                product=pl["product"],
+                description=pl["description"],
+                quantity=pl["quantity"],
+                unit_cost=pl["unit_cost"],
+                tax_rate=pl["tax_rate"],
+            )
+            po_lines.append(pol)
+
+        # 2) Recepción
+        gr = GoodsReceipt.objects.create(
+            tenant=company.tenant,
+            company=company,
+            number=f"GR-{uuid.uuid4().hex[:10].upper()}",
+            status=GoodsReceipt.STATUS_DRAFT,
+            purchase_order=po,
+            warehouse=warehouse,
+            receipt_date=issue_date,
+            notes=f"Recepción automática factura {number}",
+            created_by=user,
+        )
+        for pol, pl in zip(po_lines, parsed_lines):
+            GoodsReceiptLine.objects.create(
+                tenant=company.tenant,
+                company=company,
+                receipt=gr,
+                purchase_order_line=pol,
+                product=pl["product"],
+                quantity_ordered=pl["quantity"],
+                quantity_received=pl["quantity"],
+                quantity_rejected=Decimal("0"),
+                unit_cost=pl["unit_cost"],
+            )
+
+        cls.confirm_receipt(gr, user=user)
+
+        # 3) Factura
+        inv = SupplierInvoice.objects.create(
+            tenant=company.tenant,
+            company=company,
+            number=number,
+            control_number=control_number,
+            supplier=supplier,
+            purchase_order=po,
+            goods_receipt=gr,
+            status=SupplierInvoice.STATUS_DRAFT,
+            payment_status=payment_status,
+            issue_date=issue_date,
+            due_date=due_date,
+            currency=currency,
+            exchange_rate=exchange_rate,
+            subtotal=subtotal,
+            tax_total=tax_total,
+            discount_total=Decimal("0"),
+            total=total,
+            notes=notes,
+            created_by=user,
+        )
+        for pl in parsed_lines:
+            SupplierInvoiceLine.objects.create(
+                tenant=company.tenant,
+                company=company,
+                invoice=inv,
+                product=pl["product"],
+                description=pl["description"],
+                quantity=pl["quantity"],
+                unit_cost=pl["unit_cost"],
+                tax_rate=pl["tax_rate"],
+                line_subtotal=pl["line_subtotal"],
+                tax_amount=pl["tax_amount"],
+                line_total=pl["line_total"],
+                created_by=user,
+            )
+
+        # 4) Posteo + CxP
+        branch_for_ap = branch
+        inv = cls.post_supplier_invoice(
+            inv,
+            user=user,
+            branch=branch_for_ap,
+            credit_days=int(data.get("credit_days") or 0),
+            create_payable=payment_status != SupplierInvoice.PAYMENT_CASH,
+        )
+
+        return {
+            "invoice": inv,
+            "purchase_order": po,
+            "goods_receipt": gr,
+        }
+

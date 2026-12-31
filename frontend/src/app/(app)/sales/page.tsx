@@ -1,17 +1,25 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { TopBar } from "@/components/TopBar";
 import { DataTable } from "@/components/DataTable";
+import { LoadingState, ErrorState } from "@/components/ui/PageState";
 import { Alert } from "@/components/ui/Alert";
-import { ErrorState, LoadingState } from "@/components/ui/PageState";
 import { useAuth } from "@/context/AuthContext";
 import { fetchSales } from "@/lib/api";
 import { getErrorMessage } from "@/lib/errors";
 
-export default function SalesPage() {
+const STATUS_LABEL: Record<string, string> = {
+  draft: "Borrador",
+  confirmed: "Confirmada",
+  voided: "Anulada",
+  returned: "Devuelta",
+  partial_return: "Dev. parcial",
+};
+
+export default function SalesListPage() {
   const { companyId } = useAuth();
   const router = useRouter();
   const [rows, setRows] = useState<Record<string, unknown>[]>([]);
@@ -27,15 +35,19 @@ export default function SalesPage() {
     if (status) params.status = status;
     fetchSales(params)
       .then((list) => {
+        const arr = (list as Record<string, unknown>[]) || [];
         setRows(
-          (list as Record<string, unknown>[]).map((s) => ({
+          arr.map((s) => ({
             id: s.id,
             number: s.number,
-            status: s.status,
-            payment: s.payment_status,
+            status: STATUS_LABEL[String(s.status)] || String(s.status),
+            status_raw: s.status,
             total: s.total,
-            paid: s.amount_paid,
-            due: s.amount_due,
+            currency: s.currency || "USD",
+            customer: s.customer_name || s.customer || "—",
+            date: s.confirmed_at
+              ? String(s.confirmed_at).slice(0, 10)
+              : String(s.sale_date || s.created_at || "—").slice(0, 10),
           }))
         );
       })
@@ -50,60 +62,78 @@ export default function SalesPage() {
 
   return (
     <>
-      <TopBar title="Ventas" />
-      <div className="p-6 space-y-4">
-        {!companyId && (
-          <Alert variant="warning">Selecciona una empresa para operar ventas.</Alert>
-        )}
-        {error && <ErrorState message={error} onRetry={load} />}
+      <TopBar title="Historial de ventas" />
+      <div className="sige-page">
+        <div className="sige-page-header">
+          <div>
+            <h2 className="sige-page-title">Ventas</h2>
+            <p className="sige-muted mt-0.5">Consulta, filtra y abre el detalle de cada operación.</p>
+          </div>
+        </div>
 
-        <div className="flex flex-col sm:flex-row gap-3 sm:items-center sm:justify-between">
-          <select
-            className="border border-gray-200 rounded-lg px-3 py-2 text-sm"
-            value={status}
-            onChange={(e) => setStatus(e.target.value)}
-          >
-            <option value="">Todos los estados</option>
-            <option value="draft">Borrador</option>
-            <option value="confirmed">Confirmada</option>
-            <option value="voided">Anulada</option>
-          </select>
-          <div className="flex gap-2">
-            <button
-              type="button"
-              onClick={load}
-              className="px-3 py-2 text-sm rounded-lg border border-gray-200 hover:bg-gray-50"
+        {!companyId && (
+          <Alert variant="warning">Selecciona una empresa para ver ventas.</Alert>
+        )}
+
+        <div className="sige-toolbar">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="sige-section-title">Filtros</span>
+            <select
+              className="sige-input !w-auto !py-2 font-semibold"
+              value={status}
+              onChange={(e) => setStatus(e.target.value)}
             >
+              <option value="">Todos los estados</option>
+              <option value="draft">Borrador</option>
+              <option value="confirmed">Confirmada</option>
+              <option value="voided">Anulada</option>
+              <option value="returned">Devuelta</option>
+            </select>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" onClick={load} className="sige-btn-ghost">
               Actualizar
             </button>
-            <Link
-              href="/sales/new"
-              className={`px-4 py-2 text-sm rounded-lg text-white ${
-                companyId
-                  ? "bg-[#EF7522] hover:bg-[#d9651a]"
-                  : "bg-gray-300 pointer-events-none"
-              }`}
-            >
+            <Link href="/sales/new" className="sige-btn-primary">
               Nueva venta
+            </Link>
+            <Link href="/pos" className="sige-btn-dark">
+              POS
             </Link>
           </div>
         </div>
 
+        {error && <ErrorState message={error} onRetry={load} />}
         {loading ? (
-          <LoadingState />
+          <LoadingState label="Cargando ventas…" />
         ) : (
           <DataTable
             columns={[
               { key: "number", label: "Número" },
-              { key: "status", label: "Estado" },
-              { key: "payment", label: "Pago" },
+              { key: "customer", label: "Cliente" },
+              { key: "date", label: "Fecha" },
+              {
+                key: "status",
+                label: "Estado",
+                render: (row) => {
+                  const raw = String(row.status_raw || "");
+                  const cls =
+                    raw === "confirmed"
+                      ? "sige-badge-success"
+                      : raw === "voided"
+                        ? "sige-badge-danger"
+                        : raw === "draft"
+                          ? "sige-badge-neutral"
+                          : "sige-badge-warning";
+                  return <span className={cls}>{String(row.status)}</span>;
+                },
+              },
               { key: "total", label: "Total" },
-              { key: "paid", label: "Cobrado" },
-              { key: "due", label: "Pendiente" },
+              { key: "currency", label: "Moneda" },
             ]}
             rows={rows}
-            empty={companyId ? "Sin ventas. Crea la primera." : "Selecciona una empresa"}
-            onRowClick={(row) => row.id && router.push(`/sales/${row.id}`)}
+            empty={companyId ? "Sin ventas registradas" : "Selecciona una empresa"}
+            onRowClick={(row) => router.push(`/sales/${row.id}`)}
           />
         )}
       </div>

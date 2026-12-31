@@ -107,3 +107,9 @@ class CompanySettings(TimeStampedModel):
 
     def __str__(self):
         return f"Config · {self.company}"
+    # Imprenta digital autorizada (SENIAT Providencia 102 / 93)
+    imprenta_name = models.CharField(max_length=255, blank=True, help_text="Razón social de la imprenta digital")
+    imprenta_tax_id = models.CharField(max_length=30, blank=True, help_text="RIF de la imprenta digital")
+    imprenta_authorization = models.CharField(max_length=80, blank=True, help_text="Nomenclatura y fecha de la Providencia de autorización")
+    control_assignment_date = models.DateField(null=True, blank=True, help_text="Fecha de asignación del número de control (DDMMAAAA)")
+

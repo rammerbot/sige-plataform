@@ -73,8 +73,10 @@ def render_fiscal_document_html(doc) -> str:
     issuer_name = getattr(doc, "issuer_name", "") or getattr(company, "legal_name", "") or ""
     issuer_rif = getattr(doc, "issuer_tax_id", "") or getattr(company, "tax_id", "") or ""
     issuer_addr = getattr(doc, "issuer_address", "") or getattr(company, "address", "") or ""
-    customer_name = getattr(doc, "customer_name", "") or ""
+    customer_name = getattr(doc, "customer_name", "") or "CONSUMIDOR FINAL"
     customer_rif = getattr(doc, "customer_tax_id", "") or ""
+    if not customer_rif and (customer_name or "").upper().startswith("CONSUMIDOR"):
+        customer_rif = "—"  # Factura a consumidor final (sin RIF/CI específico)
     customer_addr = getattr(doc, "customer_address", "") or ""
 
     lines = list(doc.lines.all()) if hasattr(doc, "lines") else []
@@ -162,13 +164,32 @@ def render_fiscal_document_html(doc) -> str:
     series_code = getattr(series, "code", "") if series else ""
     branch_name = getattr(branch, "name", "") if branch else ""
 
-    legal_footer = """
+    is_fiscal_series = bool(getattr(series, "is_fiscal", False)) if series else (dtype == "invoice")
+    fiscal_badge = "FISCAL" if is_fiscal_series and dtype == "invoice" else (
+        "NO FISCAL" if dtype == "non_fiscal" or not is_fiscal_series else title
+    )
+    content_hash = getattr(doc, "content_hash", "") or ""
+    if not content_hash and isinstance(getattr(doc, "issued_payload", None), dict):
+        content_hash = (doc.issued_payload or {}).get("content_hash", "") or ""
+
+    legal_footer = f"""
     <div class="legal">
-      Documento generado por SIGE (RammerBot). Los montos en moneda extranjera se expresan
-      también en bolívares según la tasa de cambio indicada. Conserve este comprobante para
-      su contabilidad y eventuales requerimientos de fiscalización. Las correcciones a
-      documentos emitidos se realizan mediante Nota de Crédito o Nota de Débito, sin alterar
-      el original (trazabilidad de auditoría).
+      <strong>Marco documental SIGE</strong><br/>
+      Emisor identificado por RIF y razón social en el encabezado. Numeración de documento
+      y número de control asignados de forma correlativa e inmutable tras la emisión.
+      Los montos en moneda extranjera se expresan también en bolívares según la tasa indicada.
+      <br/><br/>
+      <strong>Inmutabilidad:</strong> este documento no puede alterarse después de emitido.
+      Las correcciones se realizan únicamente mediante Nota de Crédito o Nota de Débito
+      referenciadas al original (trazabilidad de auditoría / RB-005).
+      <br/><br/>
+      <strong>Facturación digital:</strong> la integración con proveedores electrónicos
+      autorizados (firma, QR de validación, transmisión al ente fiscal) es preparatoria.
+      Mientras no esté activo un medio de emisión digital certificado, este comprobante
+      constituye registro interno del sistema y soporte contable; no sustituye por sí solo
+      una factura electrónica oficial si la normativa vigente la exige para el contribuyente.
+      <br/><br/>
+      Conserve este comprobante. ID de integridad (SHA-256): {content_hash or "n/d"}.
     </div>
     """
 
@@ -295,7 +316,7 @@ def render_fiscal_document_html(doc) -> str:
     </div>
     <div class="right">
       <div class="doc-title">{title}</div>
-      <div class="badge">{status}</div>
+      <div class="badge">{fiscal_badge} · {status}</div>
       <div style="margin-top:8px">
         <span class="label">Número</span>
         <div class="val" style="font-size:14px">{number}</div>
@@ -381,8 +402,10 @@ def render_fiscal_document_html(doc) -> str:
   {legal_footer}
   <div class="audit">
     ID sistema: {getattr(doc, 'id', '')}
+    · N° control: {control}
+    · Hash: {content_hash or "n/d"}
     · Generado: {timezone.now().strftime('%d/%m/%Y %H:%M:%S %Z')}
-    · Conservar para auditoría. Documento inmutable tras emisión.
+    · Documento inmutable tras emisión. Correcciones solo vía NC/ND.
   </div>
 </body>
 </html>

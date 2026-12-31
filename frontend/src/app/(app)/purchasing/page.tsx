@@ -1,17 +1,26 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { TopBar } from "@/components/TopBar";
 import { DataTable } from "@/components/DataTable";
+import { LoadingState, ErrorState } from "@/components/ui/PageState";
 import { Alert } from "@/components/ui/Alert";
-import { ErrorState, LoadingState } from "@/components/ui/PageState";
 import { useAuth } from "@/context/AuthContext";
 import { fetchPurchaseOrders } from "@/lib/api";
 import { getErrorMessage } from "@/lib/errors";
 
-export default function PurchasingPage() {
+const STATUS_LABEL: Record<string, string> = {
+  draft: "Borrador",
+  approved: "Aprobada",
+  sent: "Enviada",
+  partially_received: "Parcial",
+  received: "Recibida",
+  cancelled: "Cancelada",
+};
+
+export default function PurchasingListPage() {
   const { companyId } = useAuth();
   const router = useRouter();
   const [rows, setRows] = useState<Record<string, unknown>[]>([]);
@@ -27,11 +36,13 @@ export default function PurchasingPage() {
     if (status) params.status = status;
     fetchPurchaseOrders(params)
       .then((list) => {
+        const arr = (list as Record<string, unknown>[]) || [];
         setRows(
-          (list as Record<string, unknown>[]).map((o) => ({
+          arr.map((o) => ({
             id: o.id,
             number: o.number,
-            status: o.status,
+            status: STATUS_LABEL[String(o.status)] || String(o.status),
+            status_raw: o.status,
             total: o.total,
             currency: o.currency || "USD",
             supplier: o.supplier_name || "—",
@@ -51,29 +62,45 @@ export default function PurchasingPage() {
   return (
     <>
       <TopBar title="Compras · Órdenes" />
-      <div className="p-6 space-y-4">
+      <div className="sige-page">
+        <div className="sige-page-header">
+          <div>
+            <h2 className="sige-page-title">Órdenes de compra</h2>
+            <p className="sige-muted mt-0.5">
+              Desde el borrador hasta la recepción y el vínculo con CxP.
+            </p>
+          </div>
+        </div>
+
         {!companyId && (
           <Alert variant="warning">Selecciona una empresa para ver compras.</Alert>
         )}
-        <div className="flex flex-wrap gap-3 items-center justify-between">
-          <select
-            className="sige-input !w-auto font-semibold"
-            value={status}
-            onChange={(e) => setStatus(e.target.value)}
-          >
-            <option value="">Todos los estados</option>
-            <option value="draft">Borrador</option>
-            <option value="approved">Aprobada</option>
-            <option value="sent">Enviada</option>
-            <option value="partially_received">Parcial</option>
-            <option value="received">Recibida</option>
-            <option value="cancelled">Cancelada</option>
-          </select>
-          <div className="flex gap-2">
+
+        <div className="sige-toolbar">
+          <Link href="/purchasing/invoices" className="sige-btn-ghost text-sm">Facturas de compra</Link>
+          <Link href="/purchasing/invoices/new" className="sige-btn-primary text-sm">Registrar factura</Link>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="sige-section-title">Filtros</span>
+            <select
+              className="sige-input !w-auto !py-2 font-semibold"
+              value={status}
+              onChange={(e) => setStatus(e.target.value)}
+            >
+              <option value="">Todos los estados</option>
+              <option value="draft">Borrador</option>
+              <option value="approved">Aprobada</option>
+              <option value="sent">Enviada</option>
+              <option value="partially_received">Parcial</option>
+              <option value="received">Recibida</option>
+              <option value="cancelled">Cancelada</option>
+            </select>
+          </div>
+          <div className="flex flex-wrap gap-2">
             <button type="button" onClick={load} className="sige-btn-ghost">
               Actualizar
             </button>
-            <Link href="/purchasing/new" className="sige-btn-primary">
+            <Link href="/purchasing/invoices/new" className="sige-btn-primary">
               Nueva orden
             </Link>
             <Link href="/purchasing/payables" className="sige-btn-ghost">
@@ -81,16 +108,32 @@ export default function PurchasingPage() {
             </Link>
           </div>
         </div>
+
         {error && <ErrorState message={error} onRetry={load} />}
         {loading ? (
-          <LoadingState />
+          <LoadingState label="Cargando órdenes…" />
         ) : (
           <DataTable
             columns={[
               { key: "number", label: "Número" },
               { key: "supplier", label: "Proveedor" },
               { key: "date", label: "Fecha" },
-              { key: "status", label: "Estado" },
+              {
+                key: "status",
+                label: "Estado",
+                render: (row) => {
+                  const raw = String(row.status_raw || "");
+                  const cls =
+                    raw === "received"
+                      ? "sige-badge-success"
+                      : raw === "cancelled"
+                        ? "sige-badge-danger"
+                        : raw === "draft"
+                          ? "sige-badge-neutral"
+                          : "sige-badge-warning";
+                  return <span className={cls}>{String(row.status)}</span>;
+                },
+              },
               { key: "total", label: "Total" },
               { key: "currency", label: "Moneda" },
             ]}
