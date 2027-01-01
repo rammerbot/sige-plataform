@@ -58,9 +58,11 @@ function LoginForm() {
     <main className="min-h-screen flex items-center justify-center bg-[#20272B] px-4">
       <div className="w-full max-w-md bg-white rounded-2xl shadow-xl p-8">
         <div className="text-center mb-8">
-          <div className="inline-flex w-12 h-12 rounded-xl bg-[#EF7522] text-white items-center justify-center font-bold text-lg mb-3">
-            SG
-          </div>
+          <img
+            src="/logo-medium.png"
+            alt="SIGE by RammerBot"
+            className="mx-auto h-20 w-auto mb-3 object-contain"
+          />
           <h1 className="text-2xl font-bold text-[#20272B]">Ingresar a SIGE</h1>
           <p className="text-sm text-gray-500 mt-1">Plataforma RammerBot</p>
         </div>

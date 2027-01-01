@@ -202,9 +202,11 @@ export function Sidebar() {
     <aside className="w-60 shrink-0 bg-[#20272B] text-white flex flex-col min-h-screen shadow-xl">
       <div className="px-4 py-5 border-b border-white/10">
         <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-xl bg-[#EF7522] flex items-center justify-center font-bold text-sm shadow-md shadow-orange-900/30">
-            SG
-          </div>
+          <img
+            src="/logo-medium.png"
+            alt="SIGE"
+            className="w-10 h-10 rounded-lg object-contain bg-black/20"
+          />
           <div>
             <div className="font-bold tracking-tight text-sm">SIGE</div>
             <div className="text-[10px] text-white/45 font-medium">RammerBot Platform</div>
