@@ -44,7 +44,7 @@ function planBadgeClass(code?: string | null): string {
   return "bg-slate-100 text-slate-700 border-slate-200";
 }
 
-export function TopBar({ title, adminMode = false }: { title: string; adminMode?: boolean }) {
+export function TopBar({ title, subtitle, adminMode = false }: { title: string; subtitle?: string; adminMode?: boolean }) {
   const {
     companyId,
     setCompanyId,
@@ -167,6 +167,9 @@ export function TopBar({ title, adminMode = false }: { title: string; adminMode?
     <header className="min-h-16 border-b border-gray-200/80 bg-white/95 backdrop-blur-md shadow-md shadow-gray-200/40 flex flex-wrap items-center justify-between px-4 sm:px-6 py-2 gap-3 sticky top-0 z-20">
       <div className="flex flex-col min-w-0">
         <h1 className="text-lg font-bold tracking-tight text-[#20272B] truncate">{title}</h1>
+        {subtitle ? (
+          <p className="text-xs font-medium text-slate-500 truncate max-w-[320px] sm:max-w-lg">{subtitle}</p>
+        ) : null}
         {!adminMode && displayName && (
           <p className="text-[11px] text-slate-500 truncate max-w-[280px] sm:max-w-md">
             <span className="font-semibold text-slate-700">{displayName}</span>
