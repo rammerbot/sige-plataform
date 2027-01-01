@@ -45,3 +45,6 @@ SIGE_DEMO_CREDENTIALS = False
 if not SECRET_KEY or str(SECRET_KEY).startswith("dev-") or len(str(SECRET_KEY)) < 40:
     raise RuntimeError("SECRET_KEY inseguro o ausente en producción (mín. 40 caracteres).")
 
+# Healthchecks internos (HTTP) no deben redirigir a HTTPS
+SECURE_REDIRECT_EXEMPT = [r"^api/v1/health/?$"]
+

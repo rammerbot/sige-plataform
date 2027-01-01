@@ -68,6 +68,8 @@ services:
       POSTGRES_PORT: "5432"
       DJANGO_SETTINGS_MODULE: config.settings.production
       RUN_MIGRATE: "1"
+      # TLS termina en nginx del host; no forzar redirect HTTPS dentro del contenedor
+      SECURE_SSL_REDIRECT: "0"
     volumes:
       - media_data:/app/media
       - static_data:/app/staticfiles
@@ -85,7 +87,7 @@ services:
           "CMD",
           "python",
           "-c",
-          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/', timeout=5)",
+          "import urllib.request; r=urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:8000/api/v1/health/', method='GET'), timeout=5); assert r.status==200, r.status",
         ]
       interval: 30s
       timeout: 10s
