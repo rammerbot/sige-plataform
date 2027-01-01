@@ -98,14 +98,27 @@ export default function BrandsPage() {
           </button>
         </div>
         <EntityCardList
-          items={items}
-          renderTitle={(b) => String(b.name || "")}
-          renderSubtitle={(b) => b.is_active === false ? "Inactiva" : "Activa"}
-          actions={(b) => [
-            b.is_active !== false
-              ? { label: "Eliminar", onClick: () => onDelete(b), variant: "danger" as const }
-              : { label: "Restaurar", onClick: () => onRestore(b) },
-          ]}
+          empty="Sin marcas"
+          items={items.map((b) => ({
+            id: String(b.id),
+            title: String(b.name || ""),
+            badge: (
+              <StatusBadge tone={b.is_active === false ? "danger" : "success"}>
+                {b.is_active === false ? "Inactiva" : "Activa"}
+              </StatusBadge>
+            ),
+            actions: (
+              <>
+                {b.is_active !== false ? (
+                  <CardAction tone="danger" onClick={() => onDelete(b)}>
+                    Eliminar
+                  </CardAction>
+                ) : (
+                  <CardAction onClick={() => onRestore(b)}>Restaurar</CardAction>
+                )}
+              </>
+            ),
+          }))}
         />
       </div>
     </>
