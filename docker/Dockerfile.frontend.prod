@@ -9,17 +9,21 @@ ENV NODE_OPTIONS=--max-old-space-size=2048
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-COPY package.json package-lock.json* ./
+COPY package.json ./
 
-# npm ci es más estable que npm install en CI/Docker
-RUN npm ci --legacy-peer-deps || npm install --legacy-peer-deps
+# Instalar dependencias explícitamente
+RUN npm install --legacy-peer-deps
+
+# Verificar que next está instalado
+RUN ls -la node_modules/.bin/next && node_modules/.bin/next --version
 
 COPY . .
 
 ARG NEXT_PUBLIC_API_URL=http://localhost:8200/api/v1
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
 
-RUN npx next build
+# Usar el binario local directamente
+RUN ./node_modules/.bin/next build
 
 FROM node:20-bookworm-slim AS runner
 
