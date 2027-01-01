@@ -1,6 +1,6 @@
 # SIGE – Sistema Integral de Gestión Empresarial
 
-**Producto SaaS multiempresa y multisucursal** · versión `0.22.69`  
+**Producto SaaS multiempresa y multisucursal** · versión `0.23.12`  
 **Familia RammerBot** | Mercado inicial: Venezuela
 
 ---
@@ -146,7 +146,7 @@ docker compose exec backend python manage.py createsuperuser
 
 ---
 
-**Estado actual**: **V10 – Estabilización (núcleo operativo completo)** (v0.22.69).
+**Estado actual**: **V10 – Estabilización (núcleo operativo completo)** (v0.23.12).
 **Propietario de producto**: Familia RammerBot  
 **Desarrollado por**: NovaCode Solutions (equipo de desarrollo asignado)
 
@@ -318,7 +318,7 @@ El PDF de cada documento fiscal (`GET /api/v1/invoicing/documents/{id}/pdf/`) in
 | Campo | Valor |
 |-------|-------|
 | **Versión** | `0.22.69` |
-| **Versión API** | `0.22.66` |
+| **Versión API** | `0.23.12` |
 | **Fase / bloque** | V10 – Estabilización (núcleo operativo completo) |
 | **Fecha** | 2026-12-27 |
 | **Stack** | Django 5.1 + DRF · Next.js 14 · PostgreSQL · Redis · Celery · Docker |

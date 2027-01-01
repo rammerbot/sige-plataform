@@ -1,19 +1,16 @@
-# SIGE Frontend – producción
+# SIGE Frontend – producción (Next.js standalone)
 FROM node:20-bookworm-slim AS builder
 
 WORKDIR /app
 
 ENV NEXT_TELEMETRY_DISABLED=1
-ENV NODE_OPTIONS=--max-old-space-size=2048
+ENV NODE_OPTIONS=--max-old-space-size=3072
 
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-COPY package.json ./
-RUN npm install --legacy-peer-deps
-
-RUN test -f node_modules/next/package.json && echo "next OK"
-RUN test -f node_modules/react/package.json && echo "react OK"
+COPY package.json package-lock.json ./
+RUN npm ci --legacy-peer-deps
 
 COPY . .
 

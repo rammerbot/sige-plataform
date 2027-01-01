@@ -40,3 +40,8 @@ REST_FRAMEWORK = {
 # Demo / seed: nunca en producción
 SIGE_ALLOW_SEED = os.environ.get("SIGE_ALLOW_SEED", "false").lower() in ("1", "true", "yes")
 SIGE_DEMO_CREDENTIALS = False
+
+# Validación explícita de secrets (además de SECRET_KEY = os.environ["SECRET_KEY"])
+if not SECRET_KEY or str(SECRET_KEY).startswith("dev-") or len(str(SECRET_KEY)) < 40:
+    raise RuntimeError("SECRET_KEY inseguro o ausente en producción (mín. 40 caracteres).")
+

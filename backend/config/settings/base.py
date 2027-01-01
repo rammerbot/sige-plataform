@@ -170,7 +170,7 @@ SIMPLE_JWT = {
 SPECTACULAR_SETTINGS = {
     "TITLE": "SIGE API",
     "DESCRIPTION": "Sistema Integral de Gestión Empresarial - API REST (Familia RammerBot)",
-    "VERSION": "0.22.66",
+    "VERSION": "0.23.12",
     "SERVE_INCLUDE_SCHEMA": False,
 }
 
@@ -255,7 +255,7 @@ if SENTRY_DSN:
         environment=SENTRY_ENVIRONMENT,
         traces_sample_rate=SENTRY_TRACES_SAMPLE_RATE,
         send_default_pii=False,
-        release=os.environ.get("SENTRY_RELEASE", "sige@0.22.66"),
+        release=os.environ.get("SENTRY_RELEASE", "sige@0.23.12"),
     )
 
 
