@@ -16,7 +16,7 @@ def health_check(request):
     payload = {
         "status": "ok",
         "service": "SIGE API",
-        "version": "0.23.6",
+        "version": "0.23.7",
         "phase": "Puertos 8200/3200 + compose producción",
         "brand": "RammerBot",
     }

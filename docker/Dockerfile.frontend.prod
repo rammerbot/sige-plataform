@@ -9,10 +9,6 @@ ENV NODE_OPTIONS=--max-old-space-size=2048
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-# Debug: ver qué hay en el contexto
-COPY . /tmp/context/
-RUN ls -la /tmp/context/ && ls -la /tmp/context/src/ 2>/dev/null || echo "no src in context"
-
 COPY package.json ./
 RUN npm install --legacy-peer-deps
 
@@ -20,9 +16,6 @@ RUN test -f node_modules/next/package.json && echo "next OK"
 RUN test -f node_modules/react/package.json && echo "react OK"
 
 COPY . .
-
-# Debug: ver qué se copió
-RUN ls -la && ls -la src/ 2>/dev/null || echo "no src after copy"
 
 ARG NEXT_PUBLIC_API_URL=http://localhost:8200/api/v1
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
