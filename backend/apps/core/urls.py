@@ -3,6 +3,12 @@ from django.urls import path
 from rest_framework.decorators import api_view, permission_classes, throttle_classes
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
+from rest_framework.throttling import AnonRateThrottle
+
+
+class PublicPlansThrottle(AnonRateThrottle):
+    """Límite suave para el catálogo público de planes (landing)."""
+    rate = "60/min"
 
 
 @api_view(["GET"])
@@ -34,6 +40,28 @@ def health_check(request):
     return Response(payload)
 
 
+@api_view(["GET"])
+@permission_classes([AllowAny])
+@throttle_classes([PublicPlansThrottle])
+def public_plans(request):
+    """
+    Catálogo público de planes activos y visibles.
+    Pensado para la landing (sin autenticación).
+    No expone planes privados ni inactivos.
+    """
+    from apps.subscriptions.models import Plan
+    from apps.tenants.serializers import PlanSerializer
+
+    qs = (
+        Plan.objects.filter(is_active=True, is_public=True)
+        .prefetch_related("features")
+        .order_by("sort_order", "name")
+    )
+    data = PlanSerializer(qs, many=True).data
+    return Response(data)
+
+
 urlpatterns = [
     path("health/", health_check, name="health"),
+    path("public/plans/", public_plans, name="public-plans"),
 ]
