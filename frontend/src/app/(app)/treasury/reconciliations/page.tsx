@@ -325,8 +325,8 @@ export default function ReconciliationsPage() {
           {summary && (
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               {[
-                ["Extracto", <DualAmount amount={summary.statement_balance} currency={accounts.find((a) => a.id === accountId)?.currency || "USD"} rate={rate} compact />],
-                ["Sistema", <DualAmount amount={summary.system_balance} currency={accounts.find((a) => a.id === accountId)?.currency || "USD"} rate={rate} compact />],
+                ["Extracto", <DualAmount amount={Number(summary.statement_balance ?? 0)} currency={accounts.find((a) => a.id === accountId)?.currency || "USD"} rate={rate} compact />],
+                ["Sistema", <DualAmount amount={Number(summary.system_balance ?? 0)} currency={accounts.find((a) => a.id === accountId)?.currency || "USD"} rate={rate} compact />],
                 ["Diferencia", summary.difference],
                 ["Pendientes", summary.movements_unreconciled],
               ].map(([label, val]) => (

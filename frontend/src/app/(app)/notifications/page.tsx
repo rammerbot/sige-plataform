@@ -7,8 +7,8 @@ import { useAuth } from "@/context/AuthContext";
 import {
   fetchNotifications,
   markAllNotificationsRead,
-  markNotificationRead,
-} from "@/lib/api";
+  markNotificationRead,,
+  sendTestEmail,} from "@/lib/api";
 import { getErrorMessage } from "@/lib/errors";
 import { sendTestEmail } from "@/lib/api";
 import { swal } from "@/lib/swal";

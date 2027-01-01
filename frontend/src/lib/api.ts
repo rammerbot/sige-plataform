@@ -1211,3 +1211,27 @@ export async function registerPurchaseInvoice(payload: Record<string, unknown>) 
   const { data } = await api.post("/purchasing/invoices/register/", payload);
   return data;
 }
+
+export async function fetchBrands(params?: Record<string, string>) {
+  const { data } = await api.get("/catalog/brands/", { params });
+  return listOf(data);
+}
+
+export async function createBrand(payload: Record<string, unknown>) {
+  const { data } = await api.post("/catalog/brands/", payload);
+  return data;
+}
+
+export async function updateBrand(id: string, payload: Record<string, unknown>) {
+  const { data } = await api.patch(`/catalog/brands/${id}/`, payload);
+  return data;
+}
+
+export async function deleteBrand(id: string) {
+  await api.delete(`/catalog/brands/${id}/`);
+}
+
+export async function restoreBrand(id: string) {
+  const { data } = await api.post(`/catalog/brands/${id}/restore/`);
+  return data;
+}
