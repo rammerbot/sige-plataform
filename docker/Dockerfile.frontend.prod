@@ -9,20 +9,22 @@ ENV NODE_OPTIONS=--max-old-space-size=2048
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
+# Solo package.json, sin lockfile
 COPY package.json ./
 
-# Instalar dependencias explícitamente
+# Instalar dependencias
 RUN npm install --legacy-peer-deps
 
-# Verificar que next está instalado
-RUN ls -la node_modules/.bin/next && node_modules/.bin/next --version
+# Verificar instalación
+RUN test -f node_modules/next/package.json && echo "next OK" || (echo "next FAIL" && exit 1)
+RUN test -f node_modules/react/package.json && echo "react OK" || (echo "react FAIL" && exit 1)
 
 COPY . .
 
 ARG NEXT_PUBLIC_API_URL=http://localhost:8200/api/v1
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
 
-# Usar el binario local directamente
+# Build con binario local
 RUN ./node_modules/.bin/next build
 
 FROM node:20-bookworm-slim AS runner
