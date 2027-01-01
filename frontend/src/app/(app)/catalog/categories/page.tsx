@@ -12,6 +12,7 @@ import {
   createCategory,
   updateCategory,
   deleteCategory,
+  restoreCategory,
 } from "@/lib/api";
 import { getErrorMessage } from "@/lib/errors";
 import { swal } from "@/lib/swal";
