@@ -21,6 +21,10 @@ RUN test -f node_modules/react/package.json && echo "react OK" || (echo "react F
 
 COPY . .
 
+# Verificar que los archivos lib existen
+RUN ls -la src/lib/ && test -f src/lib/api.ts && echo "api.ts OK"
+
+
 ARG NEXT_PUBLIC_API_URL=http://localhost:8200/api/v1
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
 
