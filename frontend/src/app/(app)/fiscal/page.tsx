@@ -182,7 +182,6 @@ export default function FiscalPage() {
 
   return (
     <>
-      <>
       <TopBar title="Fiscal · Documentos" />
       <PlanBanner />
       <div className="p-6 space-y-5 max-w-5xl">
