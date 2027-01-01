@@ -5,19 +5,27 @@ WORKDIR /app
 
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV NODE_OPTIONS=--max-old-space-size=3072
+ENV npm_config_registry=https://registry.npmjs.org/
 
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
 COPY package.json package-lock.json ./
-RUN npm ci --legacy-peer-deps
+
+# Prefer ci (reproducible); fall back to install if lock is unusable
+RUN npm ci --legacy-peer-deps \
+    || (echo "npm ci failed, falling back to npm install" && npm install --legacy-peer-deps)
+
+# Fail fast if next binary is missing
+RUN test -x node_modules/.bin/next \
+    || (ls -la node_modules/.bin/ 2>/dev/null; echo "ERROR: next no instalado"; exit 1)
 
 COPY . .
 
 ARG NEXT_PUBLIC_API_URL=http://localhost:8200/api/v1
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
 
-RUN ./node_modules/.bin/next build
+RUN npm run build
 
 FROM node:20-bookworm-slim AS runner
 

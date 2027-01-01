@@ -17,3 +17,8 @@
 ## Notas
 - No se añade contenedor nginx: el servidor ya tiene instalación global.
 - Tras desplegar, enlazar `docker/nginx/conf.d/sige.conf` en el nginx del host y recargar.
+
+## Fix adicional (build frontend en VPS)
+- `package-lock.json` apuntaba a registry privado `http://35.245.43.102/npm/` (inaccesible en el servidor).
+- Reescrito a `https://registry.npmjs.org/`.
+- Dockerfile frontend: verifica que exista `node_modules/.bin/next` y usa `npm run build`.
