@@ -1,34 +1,25 @@
 # SIGE Frontend – producción
-# Usa Debian slim (más estable que Alpine con npm/next/swc)
 FROM node:20-bookworm-slim AS builder
 
 WORKDIR /app
 
 ENV NEXT_TELEMETRY_DISABLED=1
-ENV NPM_CONFIG_UPDATE_NOTIFIER=false
-ENV NPM_CONFIG_FUND=false
-# Evita picos de memoria en máquinas pequeñas
-ENV NODE_OPTIONS=--max-old-space-size=1536
+ENV NODE_OPTIONS=--max-old-space-size=2048
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-      ca-certificates \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
 COPY package.json package-lock.json* ./
 
-# Instalar dependencias (reintentos suaves ante fallos de red)
-RUN set -eux; \
-    npm install --no-audit --no-fund --fetch-retries=5 --fetch-retry-mintimeout=20000 --fetch-retry-maxtimeout=120000; \
-    test -f node_modules/next/package.json; \
-    test -x node_modules/.bin/next; \
-    node_modules/.bin/next --version
+# npm ci es más estable que npm install en CI/Docker
+RUN npm ci --legacy-peer-deps || npm install --legacy-peer-deps
 
 COPY . .
 
-ARG NEXT_PUBLIC_API_URL=https://sige.rammerbot.com/api/v1
+ARG NEXT_PUBLIC_API_URL=http://localhost:8200/api/v1
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
 
-RUN node_modules/.bin/next build
+RUN npm run build
 
 FROM node:20-bookworm-slim AS runner
 
