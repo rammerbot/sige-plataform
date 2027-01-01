@@ -343,13 +343,42 @@ class PlatformCompanyViewSet(viewsets.ModelViewSet):
 
 
 class PlatformPlanViewSet(viewsets.ModelViewSet):
-    """CRUD de planes para superusuarios."""
+    """CRUD de planes para superusuarios (panel plataforma)."""
     permission_classes = [IsAuthenticated, IsPlatformAdmin]
     queryset = Plan.objects.all().prefetch_related("features")
+    filterset_fields = ["is_active", "is_public", "code"]
+    search_fields = ["code", "name", "description"]
+    ordering_fields = ["sort_order", "name", "price_monthly", "created_at"]
+    ordering = ["sort_order", "name"]
 
     def get_serializer_class(self):
         from apps.tenants.serializers import PlanSerializer
         return PlanSerializer
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        # Por defecto mostrar todos (activos e inactivos) para administración
+        include_inactive = self.request.query_params.get("include_inactive", "1")
+        if include_inactive in ("0", "false", "False"):
+            qs = qs.filter(is_active=True)
+        return qs
+
+    def perform_destroy(self, instance):
+        """Soft-delete: no borra físicamente planes con historial de suscripciones."""
+        from apps.subscriptions.models import Subscription
+        has_subs = Subscription.objects.filter(plan=instance).exists()
+        if has_subs:
+            instance.soft_delete(user=self.request.user)
+        else:
+            instance.features.all().delete()
+            instance.delete()
+
+    @action(detail=True, methods=["post"], url_path="restore")
+    def restore(self, request, pk=None):
+        plan = self.get_object()
+        plan.restore(user=request.user)
+        from apps.tenants.serializers import PlanSerializer
+        return Response(PlanSerializer(plan).data)
 
     @action(detail=True, methods=["get", "put", "patch"], url_path="features")
     def features(self, request, pk=None):

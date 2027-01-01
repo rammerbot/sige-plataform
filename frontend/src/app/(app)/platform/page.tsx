@@ -14,20 +14,75 @@ import { PlatformDashboardTab } from "@/components/platform/PlatformDashboardTab
 
 type Tab = "dashboard" | "companies" | "plans" | "subscriptions" | "imprenta" | "users" | "create";
 
-const FEATURE_HELP: { key: string; label: string }[] = [
-  { key: "max_companies", label: "Empresas máx." },
-  { key: "max_branches", label: "Sucursales máx." },
-  { key: "max_warehouses", label: "Almacenes máx." },
-  { key: "max_users", label: "Usuarios máx." },
-  { key: "max_cash_registers", label: "Cajas máx." },
-  { key: "feature_pos", label: "POS (true/false)" },
-  { key: "feature_fiscal_invoicing", label: "Facturación fiscal" },
-  { key: "feature_non_fiscal_ticket", label: "Ticket no fiscal" },
-  { key: "feature_credit_debit_notes", label: "NC / ND" },
-  { key: "feature_digital_emission", label: "Emisión digital" },
-  { key: "feature_api", label: "API" },
-  { key: "max_fiscal_docs_month", label: "Tope docs fiscales/mes (0=ilimitado)" },
+/** Catálogo de límites y módulos del plan (amigable para no técnicos). */
+type FeatureDef = {
+  key: string;
+  label: string;
+  help: string;
+  kind: "number" | "boolean";
+  group: "limits" | "modules" | "fiscal";
+  defaultValue: string;
+};
+
+const PLAN_FEATURE_CATALOG: FeatureDef[] = [
+  { key: "max_companies", label: "Empresas permitidas", help: "Cuántas empresas puede crear el cliente. Use 0 o un número alto para ilimitado.", kind: "number", group: "limits", defaultValue: "1" },
+  { key: "max_branches", label: "Sucursales por empresa", help: "Máximo de sucursales activas por empresa.", kind: "number", group: "limits", defaultValue: "1" },
+  { key: "max_warehouses", label: "Almacenes", help: "Máximo de almacenes por empresa.", kind: "number", group: "limits", defaultValue: "1" },
+  { key: "max_users", label: "Usuarios", help: "Máximo de usuarios activos del tenant.", kind: "number", group: "limits", defaultValue: "3" },
+  { key: "max_cash_registers", label: "Cajas registradoras", help: "Máximo de cajas de punto de venta.", kind: "number", group: "limits", defaultValue: "2" },
+  { key: "max_fiscal_docs_month", label: "Documentos fiscales / mes", help: "Tope de facturas fiscales al mes. 0 = sin límite.", kind: "number", group: "limits", defaultValue: "0" },
+  { key: "feature_pos", label: "Punto de venta (POS)", help: "Permite usar el módulo de caja y venta rápida.", kind: "boolean", group: "modules", defaultValue: "true" },
+  { key: "feature_production", label: "Producción / fabricación", help: "Listas de materiales y órdenes de producción.", kind: "boolean", group: "modules", defaultValue: "false" },
+  { key: "feature_reports", label: "Reportes avanzados", help: "Reportes analíticos y exportaciones extendidas.", kind: "boolean", group: "modules", defaultValue: "false" },
+  { key: "feature_api", label: "Acceso API", help: "Integraciones externas vía API REST.", kind: "boolean", group: "modules", defaultValue: "false" },
+  { key: "feature_marketing", label: "Marketing y cupones", help: "Campañas, cupones y promociones.", kind: "boolean", group: "modules", defaultValue: "false" },
+  { key: "feature_integrations", label: "Integraciones", help: "Conectores webhook, SMTP y entregas.", kind: "boolean", group: "modules", defaultValue: "false" },
+  { key: "feature_commissions", label: "Comisiones", help: "Reglas y liquidación de comisiones a vendedores.", kind: "boolean", group: "modules", defaultValue: "false" },
+  { key: "feature_multi_company", label: "Multi-empresa", help: "Permitir más de una empresa en el mismo tenant.", kind: "boolean", group: "modules", defaultValue: "false" },
+  { key: "feature_fiscal_invoicing", label: "Facturación fiscal", help: "Emisión de facturas con control fiscal venezolano.", kind: "boolean", group: "fiscal", defaultValue: "false" },
+  { key: "feature_non_fiscal_ticket", label: "Ticket no fiscal", help: "Permite emitir tickets de venta sin valor fiscal.", kind: "boolean", group: "fiscal", defaultValue: "true" },
+  { key: "feature_credit_debit_notes", label: "Notas de crédito / débito", help: "NC y ND sobre documentos fiscales.", kind: "boolean", group: "fiscal", defaultValue: "false" },
+  { key: "feature_digital_emission", label: "Emisión digital / imprenta", help: "Control de numeración y datos de imprenta digital.", kind: "boolean", group: "fiscal", defaultValue: "false" },
 ];
+
+const FEATURE_GROUPS: { id: FeatureDef["group"]; title: string; subtitle: string }[] = [
+  { id: "limits", title: "Límites de uso", subtitle: "Cuántos recursos puede crear el cliente con este plan." },
+  { id: "modules", title: "Módulos incluidos", subtitle: "Active o desactive funcionalidades del sistema." },
+  { id: "fiscal", title: "Fiscal y documentos", subtitle: "Opciones de facturación y cumplimiento." },
+];
+
+type PlanFormState = {
+  id?: string;
+  code: string;
+  name: string;
+  description: string;
+  price_monthly: string;
+  price_yearly: string;
+  currency: string;
+  is_public: boolean;
+  is_active: boolean;
+  sort_order: string;
+  features: Record<string, string>;
+};
+
+const emptyPlanForm = (): PlanFormState => {
+  const features: Record<string, string> = {};
+  PLAN_FEATURE_CATALOG.forEach((f) => {
+    features[f.key] = f.defaultValue;
+  });
+  return {
+    code: "",
+    name: "",
+    description: "",
+    price_monthly: "0",
+    price_yearly: "0",
+    currency: "USD",
+    is_public: true,
+    is_active: true,
+    sort_order: "0",
+    features,
+  };
+};
 
 export default function PlatformPage() {
   const { user } = useAuth();
@@ -93,6 +148,12 @@ export default function PlatformPage() {
 
   const [editingPlan, setEditingPlan] = useState<Record<string, unknown> | null>(null);
   const [featureDraft, setFeatureDraft] = useState<Record<string, string>>({});
+  /** Vista del tab Planes: lista | detalle | formulario crear/editar */
+  const [planView, setPlanView] = useState<"list" | "detail" | "form">("list");
+  const [selectedPlan, setSelectedPlan] = useState<Record<string, unknown> | null>(null);
+  const [planForm, setPlanForm] = useState<PlanFormState>(emptyPlanForm());
+  const [planSaving, setPlanSaving] = useState(false);
+  const [planSearch, setPlanSearch] = useState("");
 
   const [assignForm, setAssignForm] = useState({ tenant: "", plan: "" });
 
@@ -306,35 +367,146 @@ export default function PlatformPage() {
     }
   };
 
-  const openPlanFeatures = (p: Record<string, unknown>) => {
-    setEditingPlan(p);
+  const featMap = (p: Record<string, unknown>) => {
     const feats = (p.features as { key: string; value: string }[]) || [];
-    const draft: Record<string, string> = {};
-    FEATURE_HELP.forEach(({ key }) => {
-      const found = feats.find((f) => f.key === key);
-      draft[key] = found ? String(found.value) : "";
+    const map: Record<string, string> = {};
+    PLAN_FEATURE_CATALOG.forEach((f) => {
+      const found = feats.find((x) => x.key === f.key);
+      map[f.key] = found ? String(found.value) : f.defaultValue;
     });
     feats.forEach((f) => {
-      if (!(f.key in draft)) draft[f.key] = String(f.value);
+      if (!(f.key in map)) map[f.key] = String(f.value ?? "");
     });
-    setFeatureDraft(draft);
+    return map;
+  };
+
+  const openPlanDetail = (p: Record<string, unknown>) => {
+    setSelectedPlan(p);
+    setPlanView("detail");
+    setEditingPlan(null);
+  };
+
+  const openPlanCreate = () => {
+    setPlanForm(emptyPlanForm());
+    setSelectedPlan(null);
+    setPlanView("form");
+  };
+
+  const openPlanEdit = (p: Record<string, unknown>) => {
+    setPlanForm({
+      id: String(p.id),
+      code: String(p.code || ""),
+      name: String(p.name || ""),
+      description: String(p.description || ""),
+      price_monthly: String(p.price_monthly ?? "0"),
+      price_yearly: String(p.price_yearly ?? "0"),
+      currency: String(p.currency || "USD"),
+      is_public: p.is_public !== false,
+      is_active: p.is_active !== false,
+      sort_order: String(p.sort_order ?? "0"),
+      features: featMap(p),
+    });
+    setSelectedPlan(p);
+    setPlanView("form");
+  };
+
+  /** Compatibilidad: editar solo features (legado) */
+  const openPlanFeatures = (p: Record<string, unknown>) => {
+    openPlanEdit(p);
+  };
+
+  const backToPlanList = () => {
+    setPlanView("list");
+    setSelectedPlan(null);
+    setEditingPlan(null);
+  };
+
+  const savePlanForm = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!planForm.name.trim()) {
+      await swal.error("Datos incompletos", "Indique el nombre del plan.");
+      return;
+    }
+    if (!planForm.code.trim()) {
+      await swal.error("Datos incompletos", "Indique un código (ej: basico, pro, enterprise).");
+      return;
+    }
+    setPlanSaving(true);
+    try {
+      const features = Object.entries(planForm.features)
+        .filter(([, v]) => v !== "" && v != null)
+        .map(([key, value]) => ({ key, value: String(value) }));
+      const payload = {
+        code: planForm.code.trim().toLowerCase().replace(/\s+/g, "_"),
+        name: planForm.name.trim(),
+        description: planForm.description.trim(),
+        price_monthly: planForm.price_monthly || "0",
+        price_yearly: planForm.price_yearly || "0",
+        currency: planForm.currency || "USD",
+        is_public: planForm.is_public,
+        is_active: planForm.is_active,
+        sort_order: Number(planForm.sort_order) || 0,
+        features,
+        replace_features: true,
+      };
+      if (planForm.id) {
+        await api.patch(`/platform/plans/${planForm.id}/`, payload);
+        await swal.success("Plan actualizado", "Los cambios ya están activos para nuevas validaciones de límites.");
+      } else {
+        await api.post(`/platform/plans/`, payload);
+        await swal.success("Plan creado", "El plan ya puede asignarse a tenants.");
+      }
+      backToPlanList();
+      load();
+    } catch (err) {
+      await swal.error("No se pudo guardar", getErrorMessage(err));
+    } finally {
+      setPlanSaving(false);
+    }
   };
 
   const savePlanFeatures = async (e: FormEvent) => {
     e.preventDefault();
-    if (!editingPlan?.id) return;
+    // redirige al formulario unificado
+    if (editingPlan) openPlanEdit(editingPlan);
+  };
+
+  const deactivatePlan = async (p: Record<string, unknown>) => {
+    const ok = await swal.confirm(
+      "Desactivar plan",
+      `¿Desactivar «${p.name}»? Los tenants que ya lo tienen siguen con él, pero no se asignará a nuevos.`,
+      "Desactivar",
+      true
+    );
+    if (!ok) return;
     try {
-      const features = Object.entries(featureDraft)
-        .filter(([, v]) => v !== "")
-        .map(([key, value]) => ({ key, value }));
-      await api.put(`/platform/plans/${editingPlan.id}/features/`, features);
-      await swal.success("Features del plan actualizadas");
-      setEditingPlan(null);
+      await api.delete(`/platform/plans/${p.id}/`);
+      await swal.success("Plan desactivado");
+      backToPlanList();
       load();
     } catch (err) {
       await swal.error("Error", getErrorMessage(err));
     }
   };
+
+  const restorePlan = async (p: Record<string, unknown>) => {
+    try {
+      await api.post(`/platform/plans/${p.id}/restore/`);
+      await swal.success("Plan restaurado");
+      load();
+    } catch (err) {
+      await swal.error("Error", getErrorMessage(err));
+    }
+  };
+
+  const filteredPlans = useMemo(() => {
+    const q = planSearch.trim().toLowerCase();
+    if (!q) return plans;
+    return plans.filter((p) => {
+      const hay = `${p.code || ""} ${p.name || ""} ${p.description || ""}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [plans, planSearch]);
 
   const assignPlan = async (e: FormEvent) => {
     e.preventDefault();
@@ -528,7 +700,7 @@ export default function PlatformPage() {
             <button
               key={t.id}
               type="button"
-              onClick={() => setTab(t.id)}
+              onClick={() => { setTab(t.id); if (t.id !== "plans") { setPlanView("list"); setSelectedPlan(null); } }}
               className={`px-4 py-2 text-sm font-bold ${
                 tab === t.id ? "border-b-2 border-[#EF7522] text-[#EF7522]" : "text-gray-500"
               }`}
@@ -827,60 +999,467 @@ export default function PlatformPage() {
         {/* —— Planes —— */}
         {tab === "plans" && !loading && (
           <div className="space-y-4">
-            <EntityCardList
-              empty="Sin planes"
-              items={plans.map((p) => {
-                const feats = (p.features as { key: string; value: string }[]) || [];
-                const fiscal = feats.find((f) => f.key === "feature_fiscal_invoicing")?.value;
-                const digital = feats.find((f) => f.key === "feature_digital_emission")?.value;
-                return {
-                  id: String(p.id),
-                  title: String(p.name || p.code),
-                  badge: (
-                    <StatusBadge tone={p.is_active === false ? "danger" : "success"}>
-                      {String(p.code)}
-                    </StatusBadge>
-                  ),
-                  fields: [
-                    { label: "Mensual", value: `$${p.price_monthly ?? "—"}` },
-                    { label: "Fiscal", value: String(fiscal ?? "—") },
-                    { label: "Digital", value: String(digital ?? "—") },
-                    { label: "Features", value: String(feats.length) },
-                  ],
-                  actions: (
-                    <CardAction onClick={() => openPlanFeatures(p)}>Editar features</CardAction>
-                  ),
-                };
-              })}
-            />
-            {editingPlan && (
-              <form onSubmit={savePlanFeatures} className="sige-card p-5 space-y-3 max-w-2xl border-2 border-sky-200">
-                <h3 className="font-bold">
-                  Features — {String(editingPlan.name)} ({String(editingPlan.code)})
-                </h3>
-                <p className="text-xs text-slate-500">
-                  Básico: fiscal=false, digital=false, máximos en 1. Profesional: fiscal y digital true.
-                </p>
-                <div className="grid sm:grid-cols-2 gap-3">
-                  {FEATURE_HELP.map(({ key, label }) => (
-                    <label key={key} className="block">
-                      <span className="sige-label">{label}</span>
+            {planView === "list" && (
+              <>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-lg font-bold text-[#20272B]">Planes del SaaS</h2>
+                    <p className="text-sm text-gray-500">
+                      Defina precios, límites y módulos. Los cambios aplican al validar uso de cada cliente.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      className="sige-input w-48 sm:w-56"
+                      placeholder="Buscar plan…"
+                      value={planSearch}
+                      onChange={(e) => setPlanSearch(e.target.value)}
+                    />
+                    <button type="button" className="sige-btn-primary" onClick={openPlanCreate}>
+                      + Nuevo plan
+                    </button>
+                  </div>
+                </div>
+
+                <EntityCardList
+                  empty={planSearch ? "Ningún plan coincide con la búsqueda" : "Aún no hay planes. Cree el primero."}
+                  items={filteredPlans.map((p) => {
+                    const feats = (p.features as { key: string; value: string }[]) || [];
+                    const get = (k: string) => feats.find((f) => f.key === k)?.value;
+                    const maxUsers = get("max_users");
+                    const maxBranches = get("max_branches");
+                    const fiscal = get("feature_fiscal_invoicing");
+                    const pos = get("feature_pos");
+                    const boolLabel = (v?: string) =>
+                      v == null || v === ""
+                        ? "—"
+                        : ["1", "true", "yes", "si", "sí"].includes(String(v).toLowerCase())
+                          ? "Sí"
+                          : "No";
+                    return {
+                      id: String(p.id),
+                      title: String(p.name || p.code),
+                      onClick: () => openPlanDetail(p),
+                      badge: (
+                        <div className="flex flex-wrap gap-1">
+                          <StatusBadge tone={p.is_active === false ? "danger" : "success"}>
+                            {p.is_active === false ? "Inactivo" : "Activo"}
+                          </StatusBadge>
+                          <StatusBadge tone="neutral">{String(p.code)}</StatusBadge>
+                          {p.is_public === false && (
+                            <StatusBadge tone="warning">Privado</StatusBadge>
+                          )}
+                        </div>
+                      ),
+                      fields: [
+                        {
+                          label: "Mensual",
+                          value: `${p.currency || "USD"} ${p.price_monthly ?? "0"}`,
+                        },
+                        {
+                          label: "Anual",
+                          value: `${p.currency || "USD"} ${p.price_yearly ?? "0"}`,
+                        },
+                        { label: "Usuarios", value: String(maxUsers ?? "—") },
+                        { label: "Sucursales", value: String(maxBranches ?? "—") },
+                        { label: "POS", value: boolLabel(pos) },
+                        { label: "Fiscal", value: boolLabel(fiscal) },
+                        { label: "Módulos", value: String(feats.length) },
+                        { label: "Orden", value: String(p.sort_order ?? 0) },
+                      ],
+                      actions: (
+                        <>
+                          <CardAction onClick={() => openPlanDetail(p)}>Ver detalle</CardAction>
+                          <CardAction onClick={() => openPlanEdit(p)}>Editar</CardAction>
+                          {p.is_active === false ? (
+                            <CardAction tone="success" onClick={() => restorePlan(p)}>
+                              Restaurar
+                            </CardAction>
+                          ) : (
+                            <CardAction tone="danger" onClick={() => deactivatePlan(p)}>
+                              Desactivar
+                            </CardAction>
+                          )}
+                        </>
+                      ),
+                    };
+                  })}
+                />
+              </>
+            )}
+
+            {planView === "detail" && selectedPlan && (
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <button type="button" className="sige-btn-ghost" onClick={backToPlanList}>
+                    ← Volver a la lista
+                  </button>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      className="sige-btn-primary"
+                      onClick={() => openPlanEdit(selectedPlan)}
+                    >
+                      Editar plan
+                    </button>
+                    {selectedPlan.is_active === false ? (
+                      <button
+                        type="button"
+                        className="sige-btn-ghost"
+                        onClick={() => restorePlan(selectedPlan)}
+                      >
+                        Restaurar
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="sige-btn-danger"
+                        onClick={() => deactivatePlan(selectedPlan)}
+                      >
+                        Desactivar
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="sige-card p-5 space-y-4">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <h2 className="text-xl font-bold text-[#20272B]">
+                        {String(selectedPlan.name)}
+                      </h2>
+                      <p className="text-sm text-gray-500 mt-1">
+                        Código: <span className="font-mono">{String(selectedPlan.code)}</span>
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      <StatusBadge tone={selectedPlan.is_active === false ? "danger" : "success"}>
+                        {selectedPlan.is_active === false ? "Inactivo" : "Activo"}
+                      </StatusBadge>
+                      <StatusBadge tone={selectedPlan.is_public === false ? "warning" : "info"}>
+                        {selectedPlan.is_public === false ? "No público" : "Público"}
+                      </StatusBadge>
+                    </div>
+                  </div>
+
+                  {selectedPlan.description ? (
+                    <p className="text-sm text-gray-700 whitespace-pre-wrap">
+                      {String(selectedPlan.description)}
+                    </p>
+                  ) : (
+                    <p className="text-sm text-gray-400 italic">Sin descripción</p>
+                  )}
+
+                  <div className="grid sm:grid-cols-2 md:grid-cols-4 gap-3">
+                    <div className="rounded-lg bg-orange-50 border border-orange-100 p-3">
+                      <div className="text-xs text-gray-500">Precio mensual</div>
+                      <div className="text-lg font-bold text-[#EF7522]">
+                        {String(selectedPlan.currency || "USD")}{" "}
+                        {String(selectedPlan.price_monthly ?? "0")}
+                      </div>
+                    </div>
+                    <div className="rounded-lg bg-slate-50 border border-slate-100 p-3">
+                      <div className="text-xs text-gray-500">Precio anual</div>
+                      <div className="text-lg font-bold text-[#20272B]">
+                        {String(selectedPlan.currency || "USD")}{" "}
+                        {String(selectedPlan.price_yearly ?? "0")}
+                      </div>
+                    </div>
+                    <div className="rounded-lg bg-slate-50 border border-slate-100 p-3">
+                      <div className="text-xs text-gray-500">Orden de visualización</div>
+                      <div className="text-lg font-bold">{String(selectedPlan.sort_order ?? 0)}</div>
+                    </div>
+                    <div className="rounded-lg bg-slate-50 border border-slate-100 p-3">
+                      <div className="text-xs text-gray-500">Características configuradas</div>
+                      <div className="text-lg font-bold">
+                        {String(
+                          ((selectedPlan.features as unknown[]) || []).length ||
+                            selectedPlan.features_count ||
+                            0
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {FEATURE_GROUPS.map((g) => {
+                  const feats = (selectedPlan.features as { key: string; value: string }[]) || [];
+                  const defs = PLAN_FEATURE_CATALOG.filter((f) => f.group === g.id);
+                  return (
+                    <div key={g.id} className="sige-card p-5 space-y-3">
+                      <div>
+                        <h3 className="font-bold text-[#20272B]">{g.title}</h3>
+                        <p className="text-xs text-gray-500">{g.subtitle}</p>
+                      </div>
+                      <div className="grid sm:grid-cols-2 gap-3">
+                        {defs.map((def) => {
+                          const raw = feats.find((f) => f.key === def.key)?.value;
+                          const display =
+                            def.kind === "boolean"
+                              ? raw == null || raw === ""
+                                ? "—"
+                                : ["1", "true", "yes", "si", "sí"].includes(String(raw).toLowerCase())
+                                  ? "Incluido"
+                                  : "No incluido"
+                              : raw == null || raw === ""
+                                ? "—"
+                                : String(raw);
+                          const tone =
+                            def.kind === "boolean" &&
+                            ["1", "true", "yes", "si", "sí"].includes(String(raw || "").toLowerCase())
+                              ? "success"
+                              : def.kind === "boolean"
+                                ? "neutral"
+                                : "info";
+                          return (
+                            <div
+                              key={def.key}
+                              className="flex items-center justify-between gap-2 rounded-lg border border-gray-100 bg-gray-50 px-3 py-2"
+                            >
+                              <div className="min-w-0">
+                                <div className="text-sm font-medium text-[#20272B]">{def.label}</div>
+                                <div className="text-xs text-gray-500 truncate">{def.help}</div>
+                              </div>
+                              <StatusBadge tone={tone as "success" | "neutral" | "info"}>
+                                {display}
+                              </StatusBadge>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {planView === "form" && (
+              <form onSubmit={savePlanForm} className="space-y-4 max-w-4xl">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <button type="button" className="sige-btn-ghost" onClick={backToPlanList}>
+                    ← Cancelar
+                  </button>
+                  <h2 className="text-lg font-bold text-[#20272B]">
+                    {planForm.id ? "Editar plan" : "Crear nuevo plan"}
+                  </h2>
+                </div>
+
+                <div className="sige-card p-5 space-y-4">
+                  <h3 className="font-bold text-[#20272B]">Datos generales</h3>
+                  <p className="text-xs text-gray-500">
+                    Información básica que verá el equipo comercial y el cliente.
+                  </p>
+                  <div className="grid sm:grid-cols-2 gap-4">
+                    <label className="block sm:col-span-2">
+                      <span className="sige-label">Nombre del plan *</span>
                       <input
-                        className="sige-input font-mono text-sm"
-                        value={featureDraft[key] ?? ""}
-                        onChange={(e) =>
-                          setFeatureDraft({ ...featureDraft, [key]: e.target.value })
-                        }
-                        placeholder={key.startsWith("feature_") ? "true / false" : "número"}
+                        className="sige-input"
+                        value={planForm.name}
+                        onChange={(e) => setPlanForm({ ...planForm, name: e.target.value })}
+                        placeholder="Ej: Profesional"
+                        required
                       />
                     </label>
-                  ))}
+                    <label className="block">
+                      <span className="sige-label">Código interno *</span>
+                      <input
+                        className="sige-input font-mono"
+                        value={planForm.code}
+                        onChange={(e) => setPlanForm({ ...planForm, code: e.target.value })}
+                        placeholder="ej: profesional"
+                        required
+                        disabled={Boolean(planForm.id)}
+                      />
+                      <span className="text-xs text-gray-400">
+                        Solo letras, números y guion bajo. No se puede cambiar después de crear.
+                      </span>
+                    </label>
+                    <label className="block">
+                      <span className="sige-label">Orden en listas</span>
+                      <input
+                        className="sige-input"
+                        type="number"
+                        min={0}
+                        value={planForm.sort_order}
+                        onChange={(e) => setPlanForm({ ...planForm, sort_order: e.target.value })}
+                      />
+                    </label>
+                    <label className="block sm:col-span-2">
+                      <span className="sige-label">Descripción</span>
+                      <textarea
+                        className="sige-input min-h-[80px]"
+                        value={planForm.description}
+                        onChange={(e) => setPlanForm({ ...planForm, description: e.target.value })}
+                        placeholder="Resumen comercial del plan para el equipo interno…"
+                      />
+                    </label>
+                  </div>
                 </div>
-                <div className="flex gap-2">
-                  <button type="submit" className="sige-btn-primary">
-                    Guardar features
+
+                <div className="sige-card p-5 space-y-4">
+                  <h3 className="font-bold text-[#20272B]">Precios de referencia</h3>
+                  <p className="text-xs text-gray-500">
+                    Valores orientativos. La facturación real puede manejarse fuera del sistema.
+                  </p>
+                  <div className="grid sm:grid-cols-3 gap-4">
+                    <label className="block">
+                      <span className="sige-label">Moneda</span>
+                      <select
+                        className="sige-input"
+                        value={planForm.currency}
+                        onChange={(e) => setPlanForm({ ...planForm, currency: e.target.value })}
+                      >
+                        <option value="USD">USD</option>
+                        <option value="VES">VES</option>
+                        <option value="EUR">EUR</option>
+                      </select>
+                    </label>
+                    <label className="block">
+                      <span className="sige-label">Precio mensual</span>
+                      <input
+                        className="sige-input"
+                        type="number"
+                        min={0}
+                        step="0.01"
+                        value={planForm.price_monthly}
+                        onChange={(e) =>
+                          setPlanForm({ ...planForm, price_monthly: e.target.value })
+                        }
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="sige-label">Precio anual</span>
+                      <input
+                        className="sige-input"
+                        type="number"
+                        min={0}
+                        step="0.01"
+                        value={planForm.price_yearly}
+                        onChange={(e) =>
+                          setPlanForm({ ...planForm, price_yearly: e.target.value })
+                        }
+                      />
+                    </label>
+                  </div>
+                </div>
+
+                <div className="sige-card p-5 space-y-4">
+                  <h3 className="font-bold text-[#20272B]">Visibilidad y estado</h3>
+                  <div className="flex flex-col sm:flex-row gap-4">
+                    <label className="flex items-center gap-3 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        className="h-4 w-4 rounded border-gray-300 text-[#EF7522] focus:ring-[#EF7522]"
+                        checked={planForm.is_public}
+                        onChange={(e) =>
+                          setPlanForm({ ...planForm, is_public: e.target.checked })
+                        }
+                      />
+                      <span>
+                        <span className="font-medium text-sm">Visible públicamente</span>
+                        <span className="block text-xs text-gray-500">
+                          Puede mostrarse en comparativas o landing de planes.
+                        </span>
+                      </span>
+                    </label>
+                    <label className="flex items-center gap-3 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        className="h-4 w-4 rounded border-gray-300 text-[#EF7522] focus:ring-[#EF7522]"
+                        checked={planForm.is_active}
+                        onChange={(e) =>
+                          setPlanForm({ ...planForm, is_active: e.target.checked })
+                        }
+                      />
+                      <span>
+                        <span className="font-medium text-sm">Plan activo</span>
+                        <span className="block text-xs text-gray-500">
+                          Si está inactivo no se asigna a nuevos tenants.
+                        </span>
+                      </span>
+                    </label>
+                  </div>
+                </div>
+
+                {FEATURE_GROUPS.map((g) => (
+                  <div key={g.id} className="sige-card p-5 space-y-4">
+                    <div>
+                      <h3 className="font-bold text-[#20272B]">{g.title}</h3>
+                      <p className="text-xs text-gray-500">{g.subtitle}</p>
+                    </div>
+                    <div className="grid sm:grid-cols-2 gap-4">
+                      {PLAN_FEATURE_CATALOG.filter((f) => f.group === g.id).map((def) => (
+                        <div key={def.key} className="rounded-lg border border-gray-100 bg-gray-50/80 p-3">
+                          {def.kind === "boolean" ? (
+                            <label className="flex items-start gap-3 cursor-pointer select-none">
+                              <input
+                                type="checkbox"
+                                className="mt-1 h-4 w-4 rounded border-gray-300 text-[#EF7522] focus:ring-[#EF7522]"
+                                checked={["1", "true", "yes", "si", "sí"].includes(
+                                  String(planForm.features[def.key] || "").toLowerCase()
+                                )}
+                                onChange={(e) =>
+                                  setPlanForm({
+                                    ...planForm,
+                                    features: {
+                                      ...planForm.features,
+                                      [def.key]: e.target.checked ? "true" : "false",
+                                    },
+                                  })
+                                }
+                              />
+                              <span>
+                                <span className="font-medium text-sm text-[#20272B]">
+                                  {def.label}
+                                </span>
+                                <span className="block text-xs text-gray-500">{def.help}</span>
+                              </span>
+                            </label>
+                          ) : (
+                            <label className="block">
+                              <span className="sige-label">{def.label}</span>
+                              <input
+                                className="sige-input"
+                                type="number"
+                                min={0}
+                                value={planForm.features[def.key] ?? ""}
+                                onChange={(e) =>
+                                  setPlanForm({
+                                    ...planForm,
+                                    features: {
+                                      ...planForm.features,
+                                      [def.key]: e.target.value,
+                                    },
+                                  })
+                                }
+                              />
+                              <span className="text-xs text-gray-400">{def.help}</span>
+                            </label>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+
+                <div className="flex flex-wrap gap-2 sticky bottom-2 bg-white/90 backdrop-blur border border-gray-100 rounded-xl p-3 shadow-md">
+                  <button
+                    type="submit"
+                    className="sige-btn-primary"
+                    disabled={planSaving}
+                  >
+                    {planSaving
+                      ? "Guardando…"
+                      : planForm.id
+                        ? "Guardar cambios"
+                        : "Crear plan"}
                   </button>
-                  <button type="button" className="sige-btn-ghost" onClick={() => setEditingPlan(null)}>
+                  <button
+                    type="button"
+                    className="sige-btn-ghost"
+                    onClick={backToPlanList}
+                    disabled={planSaving}
+                  >
                     Cancelar
                   </button>
                 </div>
