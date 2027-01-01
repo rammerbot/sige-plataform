@@ -304,7 +304,7 @@ export default function CashPage() {
             {openSession.cash_register_code ? ` en ${openSession.cash_register_code}` : ""}.
             Esperado actual:{" "}
             <DualAmount
-              amount={(openSession.summary as Record<string, unknown>)?.expected_cash ?? openSession.expected_cash}
+              amount={Number((openSession.summary as Record<string, unknown>)?.expected_cash ?? openSession.expected_cash ?? 0)}
               currency={currency}
               rate={rate}
               className="inline-block"
